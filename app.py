@@ -6,7 +6,7 @@ import streamlit as st
 from datetime import datetime, timedelta, timezone
 from supabase import create_client, Client
 
-st.set_page_config(page_title="키노사다리 3중 분석기", page_icon="⚡", layout="centered")
+st.set_page_config(page_title="키노사다리 2중 분석기", page_icon="⚡", layout="centered")
 
 @st.cache_resource
 def init_supabase() -> Client:
@@ -89,10 +89,10 @@ ITEM_MAP = {
 
 # 정반대 조합 매핑 (추천 조합의 완전 반대 조합이 나왔을 때만 실패, 나머지 3개는 성공)
 OPPOSITE_COMBO_MAP = {
-    '우삼': '좌사',  # 우삼짝 추천 -> 좌사짝 나오면 실패, 나머지 성공
-    '좌사': '우삼',  # 좌사짝 추천 -> 우삼짝 나오면 실패, 나머지 성공
-    '우사': '좌삼',  # 우사홀 추천 -> 좌삼홀 나오면 실패, 나머지 성공
-    '좌삼': '우사'   # 좌삼홀 추천 -> 우사홀 나오면 실패, 나머지 성공
+    '우삼': '좌사',
+    '좌사': '우삼',
+    '우사': '좌삼',
+    '좌삼': '우사'
 }
 
 OPPOSITE_SINGLE_MAP = {
@@ -251,62 +251,29 @@ def get_engine1_picks(records_tuple, exclude_axis_idx):
 
     return avoid_combo, single_hole, axis1_idx
 
-# 🎯 [엔진 3 - 3순위 배정] 4가지 완성형 중 최장 미출현 + 엔진2, 엔진1에서 선택되지 않은 나머지 축에서 최장 미출현 단일성분 선별
-def get_engine3_avoid_pattern(records_tuple, axis2_idx, axis1_idx):
-    valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
-    if not valid: return '좌사', '짝'
-
-    last_seen = {c: float('inf') for c in ALL_COMBOS}
-    for i, c in enumerate(reversed(valid)):
-        if last_seen[c] == float('inf'):
-            last_seen[c] = i
-
-    avoid_combo = max(last_seen.items(), key=lambda x: x[1])[0]
-
-    # 엔진2, 엔진1에서 선택되지 않은 남은 1개 축 찾기
-    used_axes = {axis2_idx, axis1_idx}
-    remaining_axes = [idx for idx in range(3) if idx not in used_axes]
-    target_axis = remaining_axes[0] if remaining_axes else 2
-
-    # 해당 남은 축(target_axis)에 속한 2가지 성분 중 가장 오랫동안 안 나온 성분 찾기
-    axis_candidates = [('우', '좌'), ('삼', '사'), ('홀', '짝')][target_axis]
-    elem_last_seen = {el: float('inf') for el in axis_candidates}
-
-    for i, c in enumerate(reversed(valid)):
-        val_in_axis = ITEM_MAP[c][target_axis]
-        if elem_last_seen[val_in_axis] == float('inf'):
-            elem_last_seen[val_in_axis] = i
-
-    single_hole = max(elem_last_seen.items(), key=lambda x: x[1])[0]
-
-    return avoid_combo, single_hole
-
-# 🎯 [통합 분석]
-def analyze_triple_avoid_system(records_tuple):
+# 🎯 [통합 분석 - 2중 엔진]
+def analyze_dual_system(records_tuple):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
         return {
             'avoid1': '좌사', 'hole1': '사',
             'avoid2': '우삼', 'hole2': '우',
-            'avoid3': '좌사', 'hole3': '짝',
             'pattern_str': '-', 'bet_guide': '⛔ 패스 추천 (데이터 부족)'
         }
 
     avoid2, hole2, axis2_idx = get_engine2_picks(records_tuple)
-    avoid1, hole1, axis1_idx = get_engine1_picks(records_tuple, axis2_idx)
-    avoid3, hole3 = get_engine3_avoid_pattern(records_tuple, axis2_idx, axis1_idx)
+    avoid1, hole1, _ = get_engine1_picks(records_tuple, axis2_idx)
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
 
-    if avoid1 == avoid3:
-        bet_guide = f"🔥 [추천 일치] 엔진1/3:`{ITEM_FULL_MAP[avoid1]}` (정반대 `{ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[avoid1]]}` 제외 3마킹 GO)"
+    if avoid1 == avoid2:
+        bet_guide = f"🔥 [추천 일치] 엔진1/2:`{ITEM_FULL_MAP[avoid1]}` (정반대 `{ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[avoid1]]}` 제외 3마킹 GO)"
     else:
-        bet_guide = f"📊 [분석 진행] 엔진1:`{ITEM_FULL_MAP[avoid1]}` / 엔진2:`{ITEM_FULL_MAP[avoid2]}` / 엔진3:`{ITEM_FULL_MAP[avoid3]}`"
+        bet_guide = f"📊 [분석 진행] 엔진1:`{ITEM_FULL_MAP[avoid1]}` / 엔진2:`{ITEM_FULL_MAP[avoid2]}`"
 
     return {
         'avoid1': avoid1, 'hole1': hole1,
         'avoid2': avoid2, 'hole2': hole2,
-        'avoid3': avoid3, 'hole3': hole3,
         'pattern_str': pattern_display,
         'bet_guide': bet_guide
     }
@@ -317,18 +284,19 @@ def is_3marking_success(rec_combo, actual_code):
         return False
     return actual_code != OPPOSITE_COMBO_MAP[rec_combo]
 
+# 단폴 판정: 각 엔진이 골라준 단일 구멍(출발/줄/홀짝 1개)이 실제 결과 성분에 포함되었는지 확인
+def is_single_hole_hit(hole_val, actual_code):
+    if not hole_val or actual_code not in ITEM_MAP:
+        return False
+    return hole_val in ITEM_MAP[actual_code]
+
 def calculate_stats(records_tuple, history_store, target_date=None):
     n = len(records_tuple)
     if n < 4: return None, {}
 
     tot = 0
-    avoid1_win, avoid2_win, avoid3_win = 0, 0, 0
-    e1_win_streak, max_e1_win_streak = 0, 0
-    e1_lose_streak, max_e1_lose_streak = 0, 0
-    e2_win_streak, max_e2_win_streak = 0, 0
-    e2_lose_streak, max_e2_lose_streak = 0, 0
-    e3_win_streak, max_e3_win_streak = 0, 0
-    e3_lose_streak, max_e3_lose_streak = 0, 0
+    avoid1_win, avoid2_win = 0, 0
+    single1_win, single2_win = 0, 0
 
     history_picks = {}
 
@@ -337,10 +305,10 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         rd_key = f"{records_tuple[i][0]}_{records_tuple[i][1]}"
         past_sub = records_tuple[:i]
 
-        if history_store and rd_key in history_store:
+        if history_store and rd_key in history_store and 'avoid1' in history_store[rd_key] and 'avoid2' in history_store[rd_key]:
             res = history_store[rd_key]
         else:
-            res = analyze_triple_avoid_system(past_sub)
+            res = analyze_dual_system(past_sub)
 
         history_picks[i] = res
         if act not in ALL_COMBOS: continue
@@ -348,38 +316,24 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         if not target_date or records_tuple[i][0] == target_date:
             tot += 1
             
-            # 엔진 1: 추천 조합의 정반대 조합이 나오면 실패, 나머지 3개 성공
+            # 엔진 1: 3마킹 성공 & 단폴(단일 구멍) 적중
             if is_3marking_success(res['avoid1'], act):
-                avoid1_win += 1; e1_win_streak += 1; e1_lose_streak = 0
-                if e1_win_streak > max_e1_win_streak: max_e1_win_streak = e1_win_streak
-            else:
-                e1_lose_streak += 1; e1_win_streak = 0
-                if e1_lose_streak > max_e1_lose_streak: max_e1_lose_streak = e1_lose_streak
+                avoid1_win += 1
+            if is_single_hole_hit(res.get('hole1'), act):
+                single1_win += 1
 
-            # 엔진 2: 추천 조합의 정반대 조합이 나오면 실패, 나머지 3개 성공
+            # 엔진 2: 3마킹 성공 & 단폴(단일 구멍) 적중
             if is_3marking_success(res['avoid2'], act):
-                avoid2_win += 1; e2_win_streak += 1; e2_lose_streak = 0
-                if e2_win_streak > max_e2_win_streak: max_e2_win_streak = e2_win_streak
-            else:
-                e2_lose_streak += 1; e2_win_streak = 0
-                if e2_lose_streak > max_e2_lose_streak: max_e2_lose_streak = e2_lose_streak
-
-            # 엔진 3: 추천 조합의 정반대 조합이 나오면 실패, 나머지 3개 성공
-            if is_3marking_success(res['avoid3'], act):
-                avoid3_win += 1; e3_win_streak += 1; e3_lose_streak = 0
-                if e3_win_streak > max_e3_win_streak: max_e3_win_streak = e3_win_streak
-            else:
-                e3_lose_streak += 1; e3_win_streak = 0
-                if e3_lose_streak > max_e3_lose_streak: max_e3_lose_streak = e3_lose_streak
+                avoid2_win += 1
+            if is_single_hole_hit(res.get('hole2'), act):
+                single2_win += 1
 
     stats = {
         'tot': tot,
         'avoid1_win': avoid1_win, 'avoid1_lose': tot - avoid1_win, 'avoid1_rate': (avoid1_win/tot*100.0) if tot > 0 else 0.0,
+        'single1_win': single1_win, 'single1_lose': tot - single1_win, 'single1_rate': (single1_win/tot*100.0) if tot > 0 else 0.0,
         'avoid2_win': avoid2_win, 'avoid2_lose': tot - avoid2_win, 'avoid2_rate': (avoid2_win/tot*100.0) if tot > 0 else 0.0,
-        'avoid3_win': avoid3_win, 'avoid3_lose': tot - avoid3_win, 'avoid3_rate': (avoid3_win/tot*100.0) if tot > 0 else 0.0,
-        'max_e1_win_streak': max_e1_win_streak, 'max_e1_lose_streak': max_e1_lose_streak,
-        'max_e2_win_streak': max_e2_win_streak, 'max_e2_lose_streak': max_e2_lose_streak,
-        'max_e3_win_streak': max_e3_win_streak, 'max_e3_lose_streak': max_e3_lose_streak
+        'single2_win': single2_win, 'single2_lose': tot - single2_win, 'single2_rate': (single2_win/tot*100.0) if tot > 0 else 0.0,
     }
     return stats, history_picks
 
@@ -462,22 +416,20 @@ else:
 
     recent_stat, history_picks = calculate_stats(records_tuple, st.session_state.get("history_store", {}))
     recent_cnt = len(records)
-    st.markdown(f"**누적 3중 엔진 성적 (최근 {recent_cnt}개 기준)**")
+    st.markdown(f"**누적 엔진 성적 (최근 {recent_cnt}개 기준)**")
     if recent_stat:
-        st.markdown(f"🎯 **엔진1 (4순위 추천) : {recent_stat['avoid1_win']}승 {recent_stat['avoid1_lose']}패 ({recent_stat['avoid1_rate']:.1f}%)**")
-        st.markdown(f"🎯 **엔진2 (1순위 추천) : {recent_stat['avoid2_win']}승 {recent_stat['avoid2_lose']}패 ({recent_stat['avoid2_rate']:.1f}%)**")
-        st.markdown(f"🎯 **엔진3 (미출 추천) : {recent_stat['avoid3_win']}승 {recent_stat['avoid3_lose']}패 ({recent_stat['avoid3_rate']:.1f}%)**")
+        st.markdown(f"🎯 **엔진1 (4순위) : 3마킹 {recent_stat['avoid1_win']}승 {recent_stat['avoid1_lose']}패 ({recent_stat['avoid1_rate']:.1f}%) | 단폴 {recent_stat['single1_win']}승 {recent_stat['single1_lose']}패 ({recent_stat['single1_rate']:.1f}%)**")
+        st.markdown(f"🎯 **엔진2 (1순위) : 3마킹 {recent_stat['avoid2_win']}승 {recent_stat['avoid2_lose']}패 ({recent_stat['avoid2_rate']:.1f}%) | 단폴 {recent_stat['single2_win']}승 {recent_stat['single2_lose']}패 ({recent_stat['single2_rate']:.1f}%)**")
 
     st.markdown("---")
 
     try: dt_obj = datetime.strptime(curr_date, "%Y-%m-%d"); w_str = WEEKDAYS[dt_obj.weekday()]
     except Exception: w_str = ""
     today_stat, _ = calculate_stats(records_tuple, st.session_state.get("history_store", {}), target_date=curr_date)
-    st.markdown(f"**오늘 누적 3중 엔진 성적 ({curr_date} {w_str})**")
+    st.markdown(f"**오늘 누적 엔진 성적 ({curr_date} {w_str})**")
     if today_stat:
-        st.markdown(f"🎯 **엔진1 성공률 : {today_stat['avoid1_win']}승 {today_stat['avoid1_lose']}패 ({today_stat['avoid1_rate']:.1f}%)**")
-        st.markdown(f"🎯 **엔진2 성공률 : {today_stat['avoid2_win']}승 {today_stat['avoid2_lose']}패 ({today_stat['avoid2_rate']:.1f}%)**")
-        st.markdown(f"🎯 **엔진3 성공률 : {today_stat['avoid3_win']}승 {today_stat['avoid3_lose']}패 ({today_stat['avoid3_rate']:.1f}%)**")
+        st.markdown(f"🎯 **엔진1 : 3마킹 {today_stat['avoid1_win']}승 {today_stat['avoid1_lose']}패 ({today_stat['avoid1_rate']:.1f}%) | 단폴 {today_stat['single1_win']}승 {today_stat['single1_lose']}패 ({today_stat['single1_rate']:.1f}%)**")
+        st.markdown(f"🎯 **엔진2 : 3마킹 {today_stat['avoid2_win']}승 {today_stat['avoid2_lose']}패 ({today_stat['avoid2_rate']:.1f}%) | 단폴 {today_stat['single2_win']}승 {today_stat['single2_lose']}패 ({today_stat['single2_rate']:.1f}%)**")
 
     st.markdown("---")
 
@@ -490,37 +442,34 @@ else:
             st.markdown("결과 : **패스(PASS)**")
         else:
             act_full = ITEM_FULL_MAP.get(prev_actual, prev_actual)
-            avoid1_ok = "성공 🎯" if prev_res and is_3marking_success(prev_res['avoid1'], prev_actual) else "실패 ❌"
-            avoid2_ok = "성공 🎯" if prev_res and is_3marking_success(prev_res['avoid2'], prev_actual) else "실패 ❌"
-            avoid3_ok = "성공 🎯" if prev_res and is_3marking_success(prev_res['avoid3'], prev_actual) else "실패 ❌"
+            avoid1_ok = "3마킹성공 🎯" if prev_res and is_3marking_success(prev_res['avoid1'], prev_actual) else "실패 ❌"
+            single1_ok = "단폴적중 🔥" if prev_res and is_single_hole_hit(prev_res.get('hole1'), prev_actual) else "단폴실패"
+            avoid2_ok = "3마킹성공 🎯" if prev_res and is_3marking_success(prev_res['avoid2'], prev_actual) else "실패 ❌"
+            single2_ok = "단폴적중 🔥" if prev_res and is_single_hole_hit(prev_res.get('hole2'), prev_actual) else "단폴실패"
             st.markdown(f"실제 결과 : **{prev_actual} ({act_full})**")
             if prev_res:
                 e1_full = f"{ITEM_FULL_MAP.get(prev_res['avoid1'], prev_res['avoid1'])}[{prev_res.get('hole1','-')}]"
                 e2_full = f"{ITEM_FULL_MAP.get(prev_res['avoid2'], prev_res['avoid2'])}[{prev_res.get('hole2','-')}]"
-                e3_full = f"{ITEM_FULL_MAP.get(prev_res['avoid3'], prev_res['avoid3'])}[{prev_res.get('hole3','-')}]"
-                st.markdown(f"🎯 **엔진1 추천 : {e1_full}** ➔ {avoid1_ok}")
-                st.markdown(f"🎯 **엔진2 추천 : {e2_full}** ➔ {avoid2_ok}")
-                st.markdown(f"🎯 **엔진3 추천 : {e3_full}** ➔ {avoid3_ok}")
+                st.markdown(f"🎯 **엔진1 추천 : {e1_full}** ➔ {avoid1_ok} / {single1_ok}")
+                st.markdown(f"🎯 **엔진2 추천 : {e2_full}** ➔ {avoid2_ok} / {single2_ok}")
 
     st.markdown("---")
 
-    curr_res = analyze_triple_avoid_system(records_tuple)
+    curr_res = analyze_dual_system(records_tuple)
 
     if curr_res:
         next_rd_key = f"{curr_date}_{next_round}"
         st.session_state.history_store[next_rd_key] = curr_res
 
-    st.markdown(f"**이번회차 3중 엔진 분석 ( {next_round}회차 )**")
+    st.markdown(f"**이번회차 엔진 분석 ( {next_round}회차 )**")
     st.markdown(f"📢 **[배팅 가이드]: {curr_res['bet_guide']}**")
     st.markdown(f"📊 **최근 진행 흐름**: `{curr_res['pattern_str']}`")
     
     e1_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid1'], curr_res['avoid1'])}[{curr_res['hole1']}]"
     e2_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid2'], curr_res['avoid2'])}[{curr_res['hole2']}]"
-    e3_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid3'], curr_res['avoid3'])}[{curr_res['hole3']}]"
     
     st.markdown(f"🎯 **[엔진 1 추천]: `{e1_disp}`** `[최저 4순위 / 반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid1']]]} 제외]`")
     st.markdown(f"🎯 **[엔진 2 추천]: `{e2_disp}`** `[최고 1순위 / 반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid2']]]} 제외]`")
-    st.markdown(f"🎯 **[엔진 3 추천]: `{e3_disp}`** `[최장 미출 / 반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid3']]]} 제외]`")
 
     st.markdown("---")
     st.markdown("**결과 입력**")
@@ -595,7 +544,7 @@ else:
 
     st.markdown("---")
 
-    st.markdown("**오늘 세부 결과 (3중 엔진 대조 리스트)**")
+    st.markdown("**오늘 세부 결과 (엔진 대조 리스트)**")
     if len(records_tuple) >= 4 and history_picks:
         rows = []
         today_indices = [idx for idx, r in enumerate(records_tuple) if r[0] == curr_date]
@@ -606,15 +555,20 @@ else:
             if act_item == "PASS": continue
             act_full = ITEM_FULL_MAP.get(act_item, act_item)
 
-            avoid1_match = "성공 🎯" if res_prev and is_3marking_success(res_prev['avoid1'], act_item) else "실패 ❌"
-            avoid2_match = "성공 🎯" if res_prev and is_3marking_success(res_prev['avoid2'], act_item) else "실패 ❌"
-            avoid3_match = "성공 🎯" if res_prev and is_3marking_success(res_prev['avoid3'], act_item) else "실패 ❌"
+            if res_prev:
+                m1 = "3마킹O 🎯" if is_3marking_success(res_prev['avoid1'], act_item) else "3마킹X ❌"
+                s1 = "단폴O 🔥" if is_single_hole_hit(res_prev.get('hole1'), act_item) else "단폴X"
+                m2 = "3마킹O 🎯" if is_3marking_success(res_prev['avoid2'], act_item) else "3마킹X ❌"
+                s2 = "단폴O 🔥" if is_single_hole_hit(res_prev.get('hole2'), act_item) else "단폴X"
+                e1_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid1'], '-')}[{res_prev.get('hole1', '-')}] ({m1} / {s1})"
+                e2_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid2'], '-')}[{res_prev.get('hole2', '-')}] ({m2} / {s2})"
+            else:
+                e1_txt, e2_txt = "-", "-"
 
             rows.append({
                 "회차": f"{rd_num}회", "실제 결과": f"{act_item} ({act_full})",
-                "엔진1": f"{ITEM_FULL_MAP.get(res_prev['avoid1'], '-') if res_prev else '-'} / {avoid1_match}",
-                "엔진2": f"{ITEM_FULL_MAP.get(res_prev['avoid2'], '-') if res_prev else '-'} / {avoid2_match}",
-                "엔진3": f"{ITEM_FULL_MAP.get(res_prev['avoid3'], '-') if res_prev else '-'} / {avoid3_match}"
+                "엔진1": e1_txt,
+                "엔진2": e2_txt
             })
         if rows: st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
         else: st.markdown("오늘 유효한 회차가 없습니다.")
