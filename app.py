@@ -87,7 +87,7 @@ ITEM_MAP = {
     '좌삼': ('좌', '삼', '홀')
 }
 
-# 실제 결과 전용 매핑: 우사짝, 우삼홀, 좌사홀, 좌삼짝
+# 실제 결과 화면 표기 전용 매핑: 우사짝, 우삼홀, 좌사홀, 좌삼짝
 ACTUAL_FULL_MAP = {
     '우사': '우사짝',
     '우삼': '우삼홀',
@@ -306,7 +306,7 @@ def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None, exclude_ax
 
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 승률 우선 선점형 2중 엔진]
+# 🎯 [통합 분석 - 오늘 날짜 기준 승률 우선 선점형 2중 엔진]
 def analyze_dual_system(records_tuple, prev_state=None, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -323,27 +323,27 @@ def analyze_dual_system(records_tuple, prev_state=None, rate1=0.0, rate2=0.0):
     prev_hole2 = prev_state.get('hole2') if prev_state else None
     prev_hit2 = prev_state.get('hit2') if prev_state else None
 
-    r1_cmp = round(rate1, 2)
-    r2_cmp = round(rate2, 2)
+    r1_cmp = round(rate1, 1)
+    r2_cmp = round(rate2, 1)
 
     if r1_cmp > r2_cmp:
         avoid1, hole1, ax1 = get_engine1_picks(records_tuple, prev_hole1, prev_hit1, exclude_axis_idx=None)
         avoid2, hole2, _ = get_engine2_picks(records_tuple, prev_hole2, prev_hit2, exclude_axis_idx=ax1)
-        lead_str = f"엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
+        lead_str = f"오늘 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
         avoid2, hole2, ax2 = get_engine2_picks(records_tuple, prev_hole2, prev_hit2, exclude_axis_idx=None)
         avoid1, hole1, _ = get_engine1_picks(records_tuple, prev_hole1, prev_hit1, exclude_axis_idx=ax2)
-        lead_str = f"엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
+        lead_str = f"오늘 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
         avoid2, hole2, ax2 = get_engine2_picks(records_tuple, prev_hole2, prev_hit2, exclude_axis_idx=None)
         avoid1, hole1, _ = get_engine1_picks(records_tuple, prev_hole1, prev_hit1, exclude_axis_idx=ax2)
-        lead_str = f"동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
+        lead_str = f"오늘 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
     is_pass = (r1_cmp == r2_cmp)
 
     if is_pass:
-        bet_guide = f"⛔ [단폴 승률 동률({r1_cmp:.1f}%) ➔ 통합단폴 패스] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
+        bet_guide = f"⛔ [오늘 승률 동률({r1_cmp:.1f}%) ➔ 통합단폴 패스] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
     else:
         bet_guide = f"🎯 [{lead_str}] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
 
@@ -358,11 +358,10 @@ def analyze_dual_system(records_tuple, prev_state=None, rate1=0.0, rate2=0.0):
 
 def calculate_stats(records_tuple, history_store, target_date=None):
     n = len(records_tuple)
-    if n < 4: return None, {}, None, 0.0, 0.0
+    if n < 4: return None, {}, None, {}
 
-    cum_tot = 0
-    cum_single1_win = 0
-    cum_single2_win = 0
+    # 날짜별(오늘 기준) 누적 승률 추적 딕셔너리
+    daily_tracker = {}
 
     tot_all = 0
     combo_tot = 0
@@ -375,11 +374,16 @@ def calculate_stats(records_tuple, history_store, target_date=None):
     prev_state = None
 
     for i in range(3, n):
+        rec_date = records_tuple[i][0]
         act = records_tuple[i][2]
         past_sub = records_tuple[:i]
 
-        curr_r1 = (cum_single1_win / cum_tot * 100.0) if cum_tot > 0 else 0.0
-        curr_r2 = (cum_single2_win / cum_tot * 100.0) if cum_tot > 0 else 0.0
+        if rec_date not in daily_tracker:
+            daily_tracker[rec_date] = {'tot': 0, 's1': 0, 's2': 0}
+
+        d_info = daily_tracker[rec_date]
+        curr_r1 = (d_info['s1'] / d_info['tot'] * 100.0) if d_info['tot'] > 0 else 0.0
+        curr_r2 = (d_info['s2'] / d_info['tot'] * 100.0) if d_info['tot'] > 0 else 0.0
 
         res = analyze_dual_system(past_sub, prev_state, rate1=curr_r1, rate2=curr_r2)
         history_picks[i] = res
@@ -390,9 +394,10 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         s1_hit = is_single_hole_hit(res.get('hole1'), act)
         s2_hit = is_single_hole_hit(res.get('hole2'), act)
 
-        cum_tot += 1
-        if s1_hit: cum_single1_win += 1
-        if s2_hit: cum_single2_win += 1
+        # 해당 날짜 기준 누적 단폴 승률 갱신
+        d_info['tot'] += 1
+        if s1_hit: d_info['s1'] += 1
+        if s2_hit: d_info['s2'] += 1
 
         prev_state = {
             'hole1': res.get('hole1'),
@@ -401,7 +406,7 @@ def calculate_stats(records_tuple, history_store, target_date=None):
             'hit2': s2_hit
         }
 
-        if not target_date or records_tuple[i][0] == target_date:
+        if not target_date or rec_date == target_date:
             tot_all += 1
             if is_3marking_success(res['avoid1'], act):
                 avoid1_win += 1
@@ -420,8 +425,12 @@ def calculate_stats(records_tuple, history_store, target_date=None):
                 if s1_hit or s2_hit:
                     combo_single_win += 1
 
-    final_r1 = (cum_single1_win / cum_tot * 100.0) if cum_tot > 0 else 0.0
-    final_r2 = (cum_single2_win / cum_tot * 100.0) if cum_tot > 0 else 0.0
+    # 각 날짜별 최신 단폴 승률 맵 반환
+    daily_rates = {}
+    for dt_k, val in daily_tracker.items():
+        r1 = (val['s1'] / val['tot'] * 100.0) if val['tot'] > 0 else 0.0
+        r2 = (val['s2'] / val['tot'] * 100.0) if val['tot'] > 0 else 0.0
+        daily_rates[dt_k] = (r1, r2)
 
     stats = {
         'tot_all': tot_all,
@@ -433,7 +442,7 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         'single2_win': single2_win, 'single2_lose': tot_all - single2_win, 'single2_rate': (single2_win/tot_all*100.0) if tot_all > 0 else 0.0,
         'combo_single_win': combo_single_win, 'combo_single_lose': combo_tot - combo_single_win, 'combo_single_rate': (combo_single_win/combo_tot*100.0) if combo_tot > 0 else 0.0,
     }
-    return stats, history_picks, prev_state, final_r1, final_r2
+    return stats, history_picks, prev_state, daily_rates
 
 if not st.session_state.records:
     st.session_state.records = load_data()
@@ -512,7 +521,7 @@ else:
 
     st.markdown("---")
 
-    recent_stat, history_picks, last_prev_state, final_r1, final_r2 = calculate_stats(records_tuple, st.session_state.get("history_store", {}))
+    recent_stat, history_picks, last_prev_state, daily_rates = calculate_stats(records_tuple, st.session_state.get("history_store", {}))
     recent_cnt = len(records)
     st.markdown(f"**누적 엔진 성적 (최근 {recent_cnt}개 기준)**")
     if recent_stat:
@@ -524,7 +533,7 @@ else:
 
     try: dt_obj = datetime.strptime(curr_date, "%Y-%m-%d"); w_str = WEEKDAYS[dt_obj.weekday()]
     except Exception: w_str = ""
-    today_stat, _, _, _, _ = calculate_stats(records_tuple, st.session_state.get("history_store", {}), target_date=curr_date)
+    today_stat, _, _, _ = calculate_stats(records_tuple, st.session_state.get("history_store", {}), target_date=curr_date)
     st.markdown(f"**오늘 누적 엔진 성적 ({curr_date} {w_str})**")
     if today_stat:
         st.markdown(f"🔥 **통합 단폴 : {today_stat['combo_single_win']}승 {today_stat['combo_single_lose']}패 ({today_stat['combo_single_rate']:.1f}%) | 패스 {today_stat['pass_cnt']}회**")
@@ -563,7 +572,9 @@ else:
 
     st.markdown("---")
 
-    curr_res = analyze_dual_system(records_tuple, last_prev_state, rate1=final_r1, rate2=final_r2)
+    # 오늘 날짜(curr_date) 기준 단폴 승률을 전달하여 선점/패스 판정
+    today_r1, today_r2 = daily_rates.get(curr_date, (0.0, 0.0))
+    curr_res = analyze_dual_system(records_tuple, last_prev_state, rate1=today_r1, rate2=today_r2)
 
     if curr_res:
         next_rd_key = f"{curr_date}_{next_round}"
