@@ -220,29 +220,7 @@ def score_pure_rule_axis(stream, val1, val2):
     other_val = OPPOSITE_SINGLE_MAP[pick]
     return {pick: weight, other_val: round(100 - weight, 2)}
 
-# 🎯 공통 단폴 구멍 선별기 (선점 없이 완전히 동일한 조건: 전회차 적중 시 해당 축 유지, 실패 시 3축 전체 재선택)
-def select_independent_single_hole(s_scores, l_scores, o_scores, prev_hole=None, prev_hit=None):
-    s_best = max(s_scores.items(), key=lambda x: x[1])
-    l_best = max(l_scores.items(), key=lambda x: x[1])
-    o_best = max(o_scores.items(), key=lambda x: x[1])
-
-    all_best_axes = [
-        (0, s_best[0], s_best[1]),  # 출발 축 (우/좌 중 고확률)
-        (1, l_best[0], l_best[1]),  # 줄 축 (삼/사 중 고확률)
-        (2, o_best[0], o_best[1])   # 홀짝 축 (홀/짝 중 고확률)
-    ]
-
-    # 전회차 단폴 적중이면 해당 축을 유지하고 그 축의 양자 중 이번 회차 고확률 값 선택
-    if prev_hit is True and prev_hole:
-        ax_idx = get_axis_idx_from_val(prev_hole)
-        if ax_idx != -1:
-            return all_best_axes[ax_idx][1]
-
-    # 전회차 틀렸거나 초기 회차면 출발, 줄, 홀짝 3축 전체에서 최고 확률 축 선택
-    best_axis = sorted(all_best_axes, key=lambda x: x[2], reverse=True)[0]
-    return best_axis[1]
-
-# 🎯 [엔진 2] 4가지 완성형(우사홀, 우삼짝, 좌사짝, 좌삼홀) 중 최고 확률 1순위 + 독립 동일 조건 단폴 선택
+# 🎯 [엔진 2] 1순위 추천 조합 기반 + 전회차 적중 시 해당 축 유지 / 실패 시 3축 중 최고점 축 선택
 def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우'
@@ -260,14 +238,29 @@ def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
 
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     top_combo = sorted_combos[0][0]
-    single_hole = select_independent_single_hole(s_scores, l_scores, o_scores, prev_hole2, prev_hit2)
 
-    return top_combo, single_hole
+    s_best = max(s_scores.items(), key=lambda x: x[1])
+    l_best = max(l_scores.items(), key=lambda x: x[1])
+    o_best = max(o_scores.items(), key=lambda x: x[1])
 
-# 🎯 [엔진 1] 4가지 완성형(우사홀, 우삼짝, 좌사짝, 좌삼홀) 중 최저 확률 4순위 + 독립 동일 조건 단폴 선택
+    all_best_axes = [
+        (0, s_best[0], s_best[1]),
+        (1, l_best[0], l_best[1]),
+        (2, o_best[0], o_best[1])
+    ]
+
+    if prev_hit2 is True and prev_hole2:
+        ax_idx = get_axis_idx_from_val(prev_hole2)
+        if ax_idx != -1:
+            return top_combo, all_best_axes[ax_idx][1]
+
+    best_axis = sorted(all_best_axes, key=lambda x: x[2], reverse=True)[0]
+    return top_combo, best_axis[1]
+
+# 🎯 [엔진 1] 4순위 지울픽 조합 기반 + 전회차 적중 시 해당 축 유지 / 실패 시 4순위 조합의 최저점 축 반전값 선택
 def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
-    if len(valid) < 3: return '좌사', '우'
+    if len(valid) < 3: return '좌사', '삼'
 
     s_scores = score_pure_rule_axis([ITEM_MAP[r][0] for r in valid], '우', '좌')
     l_scores = score_pure_rule_axis([ITEM_MAP[r][1] for r in valid], '삼', '사')
@@ -282,7 +275,32 @@ def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None):
 
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     avoid_combo = sorted_combos[-1][0]
-    single_hole = select_independent_single_hole(s_scores, l_scores, o_scores, prev_hole1, prev_hit1)
+
+    s_best = max(s_scores.items(), key=lambda x: x[1])
+    l_best = max(l_scores.items(), key=lambda x: x[1])
+    o_best = max(o_scores.items(), key=lambda x: x[1])
+
+    all_best_axes = [
+        (0, s_best[0], s_best[1]),
+        (1, l_best[0], l_best[1]),
+        (2, o_best[0], o_best[1])
+    ]
+
+    # 전회차 적중 시 해당 축 유지
+    if prev_hit1 is True and prev_hole1:
+        ax_idx = get_axis_idx_from_val(prev_hole1)
+        if ax_idx != -1:
+            return avoid_combo, all_best_axes[ax_idx][1]
+
+    # 전회차 실패/초기 회차 시: 4순위 지울픽 조합을 구성하는 3개 성분 중 가장 점수가 낮은 축의 정반대(고확률) 성분 선택
+    av_s, av_l, av_o = ITEM_MAP[avoid_combo]
+    avoid_elements = [
+        (0, av_s, s_scores.get(av_s, 50)),
+        (1, av_l, l_scores.get(av_l, 50)),
+        (2, av_o, o_scores.get(av_o, 50))
+    ]
+    weakest_el = sorted(avoid_elements, key=lambda x: x[2])[0]
+    single_hole = OPPOSITE_SINGLE_MAP[weakest_el[1]]
 
     return avoid_combo, single_hole
 
@@ -291,9 +309,9 @@ def analyze_dual_system(records_tuple, prev_state=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
         return {
-            'avoid1': '좌사', 'hole1': '우',
+            'avoid1': '좌사', 'hole1': '삼',
             'avoid2': '우삼', 'hole2': '우',
-            'is_pass': True,
+            'is_pass': False,
             'pattern_str': '-', 'bet_guide': '⛔ 패스 추천 (데이터 부족)'
         }
 
@@ -349,7 +367,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         s1_hit = is_single_hole_hit(res.get('hole1'), act)
         s2_hit = is_single_hole_hit(res.get('hole2'), act)
 
-        # 각 엔진은 패스 여부와 무관하게 실제 결과 기준으로 다음 회차 축 유지/재선택 상태를 갱신
         prev_state = {
             'hole1': res.get('hole1'),
             'hit1': s1_hit,
@@ -358,7 +375,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         }
 
         if not target_date or records_tuple[i][0] == target_date:
-            # 엔진1과 엔진2의 단폴 구멍이 같아 패스인 회차는 승률 계산에서 제외하고 패스 횟수만 카운트
             if res.get('is_pass'):
                 pass_cnt += 1
                 continue
