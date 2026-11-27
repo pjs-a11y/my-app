@@ -229,8 +229,7 @@ def score_pure_rule_axis(stream, val1, val2):
     other_val = OPPOSITE_SINGLE_MAP[pick]
     return {pick: weight, other_val: round(100 - weight, 2)}
 
-# 🎯 각 엔진의 3마킹 조합(combo_code) 3성분(출발, 줄, 홀짝) 안에서만 단폴 1구멍 선별
-# (선점 엔진이 고른 축은 제외하고 남은 성분 중 최고점 축을 선택하여 3마킹-단폴 일치 + 동시 미적중 방어)
+# 🎯 각 엔진의 3마킹 조합(combo_code) 3성분(출발, 줄, 홀짝) 안에서 단폴 1구멍 선별
 def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, exclude_axis_idx=None):
     c_s, c_l, c_o = ITEM_MAP[combo_code]
     combo_elements = [
@@ -294,13 +293,13 @@ def get_engine1_picks(records_tuple, exclude_axis_idx=None):
 
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 오늘 날짜 기준 3축 승률 우선 선점 + 3마킹 일치 보완형 2중 엔진]
+# 🎯 [통합 분석 - 오늘 3축 승률 높은 쪽 선점 / 낮은 쪽은 알고리즘 산출 단폴의 반대로 추천]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
         return {
             'avoid1': '좌사', 'hole1': '좌',
-            'avoid2': '우삼', 'hole2': '삼',
+            'avoid2': '우삼', 'hole2': '사',
             'is_pass': True,
             'rate1': 0.0, 'rate2': 0.0,
             'pattern_str': '-', 'bet_guide': '⛔ 패스 추천 (데이터 부족)'
@@ -310,16 +309,21 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     r2_cmp = round(rate2, 1)
 
     if r1_cmp > r2_cmp:
+        # 엔진 1 승률이 높음 -> 엔진 1 그대로 선점, 엔진 2는 알고리즘 산출 후 반대로 추천
         avoid1, hole1, ax1 = get_engine1_picks(records_tuple, exclude_axis_idx=None)
-        avoid2, hole2, _ = get_engine2_picks(records_tuple, exclude_axis_idx=ax1)
+        avoid2, raw_hole2, _ = get_engine2_picks(records_tuple, exclude_axis_idx=ax1)
+        hole2 = OPPOSITE_SINGLE_MAP[raw_hole2]
         lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
+        # 엔진 2 승률이 높음 -> 엔진 2 그대로 선점, 엔진 1은 알고리즘 산출 후 반대로 추천
         avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
-        avoid1, hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
+        avoid1, raw_hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
+        hole1 = OPPOSITE_SINGLE_MAP[raw_hole1]
         lead_str = f"오늘 3축 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
         avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
-        avoid1, hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
+        avoid1, raw_hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
+        hole1 = OPPOSITE_SINGLE_MAP[raw_hole1]
         lead_str = f"오늘 3축 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
