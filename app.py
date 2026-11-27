@@ -72,7 +72,7 @@ if "manual_target_round" not in st.session_state:
 MAX_DATA_SIZE = 500
 ALL_COMBOS = ['우삼', '우사', '좌삼', '좌사']
 
-# 엔진 추천 조합 매핑 (유지)
+# 엔진 분석 및 추천 조합 매핑 (기존 그대로 유지)
 ITEM_FULL_MAP = {
     '우사': '우사홀',
     '우삼': '우삼짝',
@@ -87,19 +87,12 @@ ITEM_MAP = {
     '좌삼': ('좌', '삼', '홀')
 }
 
-# 실제 결과 전용 매핑: 우사짝, 우삼홀, 좌사홀, 좌삼짝
+# 실제 결과 화면 표기 전용 매핑만 변경: 우사짝, 우삼홀, 좌사홀, 좌삼짝
 ACTUAL_FULL_MAP = {
     '우사': '우사짝',
     '우삼': '우삼홀',
     '좌사': '좌사홀',
     '좌삼': '좌삼짝'
-}
-
-ACTUAL_ITEM_MAP = {
-    '우사': ('우', '사', '짝'),
-    '우삼': ('우', '삼', '홀'),
-    '좌사': ('좌', '사', '홀'),
-    '좌삼': ('좌', '삼', '짝')
 }
 
 # 정반대 조합 매핑 (추천 조합의 완전 반대 조합이 나왔을 때만 실패, 나머지 3개는 성공)
@@ -192,11 +185,11 @@ def is_3marking_success(rec_combo, actual_code):
         return False
     return actual_code != OPPOSITE_COMBO_MAP[rec_combo]
 
-# 단폴 판정: 각 엔진이 골라준 단일 구멍(출발/줄/홀짝 1개)이 실제 결과 성분에 포함되었는지 확인
+# 단폴 판정: 각 엔진이 골라준 단일 구멍(출발/줄/홀짝 1개)이 실제 결과 성분에 포함되었는지 확인 (기존 ITEM_MAP 유지)
 def is_single_hole_hit(hole_val, actual_code):
-    if not hole_val or actual_code not in ACTUAL_ITEM_MAP:
+    if not hole_val or actual_code not in ITEM_MAP:
         return False
-    return hole_val in ACTUAL_ITEM_MAP[actual_code]
+    return hole_val in ITEM_MAP[actual_code]
 
 # 🎯 순수 3축 패턴 규칙 + 연속 장줄/칼퐁당 가속 가중치 + 최근 10회차 편향 보정
 def analyze_pure_rule_axis(stream, val1, val2):
@@ -239,29 +232,27 @@ def score_pure_rule_axis(stream, val1, val2):
 def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, prev_hole=None, prev_hit=None, prefer_highest=True):
     c_s, c_l, c_o = ITEM_MAP[combo_code]
     combo_elements = [
-        (0, c_s, s_scores.get(c_s, 50)),  # 출발 성분
-        (1, c_l, l_scores.get(c_l, 50)),  # 줄 성분
-        (2, c_o, o_scores.get(c_o, 50))   # 홀짝 성분
+        (0, c_s, s_scores.get(c_s, 50)),
+        (1, c_l, l_scores.get(c_l, 50)),
+        (2, c_o, o_scores.get(c_o, 50))
     ]
 
-    # 전회차 단폴 적중 시: 해당 축을 유지하고, 이번 추천 조합의 해당 축 성분을 그대로 선택
     if prev_hit is True and prev_hole:
         ax_idx = get_axis_idx_from_val(prev_hole)
         if ax_idx != -1:
             return combo_elements[ax_idx][1]
 
-    # 전회차 실패 또는 초기 회차 시: 해당 조합의 3성분 중에서 점수가 가장 높은(또는 낮은) 성분 1개 선택
     sorted_els = sorted(combo_elements, key=lambda x: x[2], reverse=prefer_highest)
     return sorted_els[0][1]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 해당 조합 내 최고점 단폴 선택
+# 🎯 [엔진 2] 기존 분석 로직 그대로 유지 (ITEM_MAP 사용)
 def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우'
 
-    s_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][0] for r in valid], '우', '좌')
-    l_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][1] for r in valid], '삼', '사')
-    o_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][2] for r in valid], '홀', '짝')
+    s_scores = score_pure_rule_axis([ITEM_MAP[r][0] for r in valid], '우', '좌')
+    l_scores = score_pure_rule_axis([ITEM_MAP[r][1] for r in valid], '삼', '사')
+    o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
 
     combo_scores = {
         '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
@@ -276,14 +267,14 @@ def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
 
     return top_combo, single_hole
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 해당 조합 내 단폴 선택
+# 🎯 [엔진 1] 기존 분석 로직 그대로 유지 (ITEM_MAP 사용)
 def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '좌'
 
-    s_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][0] for r in valid], '우', '좌')
-    l_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][1] for r in valid], '삼', '사')
-    o_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][2] for r in valid], '홀', '짝')
+    s_scores = score_pure_rule_axis([ITEM_MAP[r][0] for r in valid], '우', '좌')
+    l_scores = score_pure_rule_axis([ITEM_MAP[r][1] for r in valid], '삼', '사')
+    o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
 
     combo_scores = {
         '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
@@ -298,7 +289,7 @@ def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None):
 
     return avoid_combo, single_hole
 
-# 🎯 [통합 분석 - 2중 엔진] 두 엔진이 같은 축(예: 홀/짝, 우/좌, 삼/사)을 추천하면 통합단폴 패스(is_pass=True)
+# 🎯 [통합 분석 - 2중 엔진]
 def analyze_dual_system(records_tuple, prev_state=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -319,7 +310,6 @@ def analyze_dual_system(records_tuple, prev_state=None):
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
 
-    # 같은 축(0:출발, 1:줄, 2:홀짝)에서 추천한 경우(예: 홀 vs 짝, 홀 vs 홀 등) 통합단폴 패스
     ax1 = get_axis_idx_from_val(hole1)
     ax2 = get_axis_idx_from_val(hole2)
     is_pass = (ax1 == ax2)
@@ -345,9 +335,9 @@ def calculate_stats(records_tuple, history_store, target_date=None):
     n = len(records_tuple)
     if n < 4: return None, {}, None
 
-    tot_all = 0          # 엔진1, 엔진2 개별 성적용 전체 유효 회차 수
-    combo_tot = 0        # 통합단폴 승률용 (같은 축 패스 제외 회차 수)
-    pass_cnt = 0         # 같은 축 추천으로 인한 통합단폴 패스 횟수
+    tot_all = 0
+    combo_tot = 0
+    pass_cnt = 0
     avoid1_win, avoid2_win = 0, 0
     single1_win, single2_win = 0, 0
     combo_single_win = 0
@@ -376,7 +366,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         }
 
         if not target_date or records_tuple[i][0] == target_date:
-            # 엔진1, 엔진2 개별 성적 집계
             tot_all += 1
             if is_3marking_success(res['avoid1'], act):
                 avoid1_win += 1
@@ -388,7 +377,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
             if s2_hit:
                 single2_win += 1
 
-            # 통합단폴 집계: 같은 축 추천 시 패스 처리하고 승률 계산 분모에서 제외
             if res.get('is_pass'):
                 pass_cnt += 1
             else:
@@ -514,6 +502,7 @@ else:
         if prev_actual == "PASS":
             st.markdown("결과 : **수동 패스(PASS)**")
         else:
+            # 실제 결과 표기만 ACTUAL_FULL_MAP(우사짝, 우삼홀, 좌사홀, 좌삼짝) 적용
             act_full = ACTUAL_FULL_MAP.get(prev_actual, prev_actual)
             s1_hit = prev_res and is_single_hole_hit(prev_res.get('hole1'), prev_actual)
             s2_hit = prev_res and is_single_hole_hit(prev_res.get('hole2'), prev_actual)
@@ -568,95 +557,3 @@ else:
         st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': input_val})
         if len(st.session_state.records) > MAX_DATA_SIZE:
             st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
-            sync_all_records_db(st.session_state.records)
-        else: add_single_record_db(curr_date, next_round, input_val)
-        
-        if st.session_state.manual_target_round is not None:
-            st.session_state.manual_target_round += 1
-            if st.session_state.manual_target_round > 288:
-                st.session_state.manual_target_round = 1
-        st.rerun()
-
-    st.markdown("---")
-
-    st.markdown('<div class="ctrl-container">', unsafe_allow_html=True)
-    if st.button("패스", use_container_width=True, key="btn_pass"):
-        push_backup()
-        st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': "PASS"})
-        if len(st.session_state.records) > MAX_DATA_SIZE:
-            st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
-            sync_all_records_db(st.session_state.records)
-        else: add_single_record_db(curr_date, next_round, "PASS")
-        
-        if st.session_state.manual_target_round is not None:
-            st.session_state.manual_target_round += 1
-            if st.session_state.manual_target_round > 288:
-                st.session_state.manual_target_round = 1
-        st.toast(f"{next_round}회차 패스")
-        st.rerun()
-
-    if st.button("⬅ 직전회차로 이동", use_container_width=True, key="btn_prev_round"):
-        curr_target = next_round
-        if curr_target > 1:
-            st.session_state.manual_target_round = curr_target - 1
-            st.toast(f"{curr_target - 1}회차로 이동했습니다.")
-            st.rerun()
-
-    if st.button("초기화", use_container_width=True, key="btn_reset"):
-        push_backup()
-        st.session_state.records = []
-        st.session_state.history_stack = []
-        st.session_state.history_store = {}
-        st.session_state.manual_target_round = None
-        sync_all_records_db([])
-        st.rerun()
-
-    if st.button("되돌리기", use_container_width=True, key="btn_undo"):
-        if st.session_state.history_stack:
-            st.session_state.records = st.session_state.history_stack.pop()
-            st.session_state.manual_target_round = None
-            sync_all_records_db(st.session_state.records)
-            st.rerun()
-
-    export_lines = [f"{r['date']}|{r['round']}|{r['result']}" for r in records]
-    export_bytes = "\n".join(export_lines).encode("utf-8-sig")
-    st.download_button(label="📥 현재 누적 데이터 TXT 다운로드 (백업)", data=export_bytes, file_name=f"ladder_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt", mime="text/plain", use_container_width=True, key="btn_download")
-    st.markdown('</div>', unsafe_allow_html=True)
-
-    st.markdown("---")
-
-    st.markdown("**오늘 세부 결과 (엔진 대조 리스트)**")
-    if len(records_tuple) >= 4 and history_picks:
-        rows = []
-        today_indices = [idx for idx, r in enumerate(records_tuple) if r[0] == curr_date]
-        for i in reversed(today_indices):
-            if i < 3: continue
-            res_prev = history_picks.get(i)
-            act_item, rd_num = records_tuple[i][2], records_tuple[i][1]
-            if act_item == "PASS": continue
-            act_full = ACTUAL_FULL_MAP.get(act_item, act_item)
-
-            if res_prev:
-                m1 = "3마킹승" if is_3marking_success(res_prev['avoid1'], act_item) else "3마킹패"
-                s1 = "단폴승 🔥" if is_single_hole_hit(res_prev.get('hole1'), act_item) else "단폴패"
-                m2 = "3마킹승" if is_3marking_success(res_prev['avoid2'], act_item) else "3마킹패"
-                s2 = "단폴승 🔥" if is_single_hole_hit(res_prev.get('hole2'), act_item) else "단폴패"
-
-                if res_prev.get('is_pass'):
-                    combo_mark = "패스 ⛔"
-                else:
-                    combo_mark = "승 🎯" if (is_single_hole_hit(res_prev.get('hole1'), act_item) or is_single_hole_hit(res_prev.get('hole2'), act_item)) else "패 ❌"
-
-                e1_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid1'], '-')}[{res_prev.get('hole1', '-')}] ({m1}/{s1})"
-                e2_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid2'], '-')}[{res_prev.get('hole2', '-')}] ({m2}/{s2})"
-            else:
-                e1_txt, e2_txt, combo_mark = "-", "-", "-"
-
-            rows.append({
-                "회차": f"{rd_num}회", "실제 결과": f"{act_item} ({act_full})",
-                "통합단폴": combo_mark,
-                "엔진1": e1_txt,
-                "엔진2": e2_txt
-            })
-        if rows: st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-        else: st.markdown("오늘 유효한 회차가 없습니다.")
