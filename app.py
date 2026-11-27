@@ -72,19 +72,19 @@ if "manual_target_round" not in st.session_state:
 MAX_DATA_SIZE = 500
 ALL_COMBOS = ['우삼', '우사', '좌삼', '좌사']
 
-# 4가지 완성형 결과 매핑: 우사홀, 우삼짝, 좌사짝, 좌삼홀
+# 4가지 완성형 결과 매핑: 우삼홀, 우사짝, 좌삼짝, 좌사홀
 ITEM_FULL_MAP = {
-    '우사': '우사홀',
-    '우삼': '우삼짝',
-    '좌사': '좌사짝',
-    '좌삼': '좌삼홀'
+    '우사': '우사짝',
+    '우삼': '우삼홀',
+    '좌사': '좌사홀',
+    '좌삼': '좌삼짝'
 }
 
 ITEM_MAP = {
-    '우사': ('우', '사', '홀'),
-    '우삼': ('우', '삼', '짝'),
-    '좌사': ('좌', '사', '짝'),
-    '좌삼': ('좌', '삼', '홀')
+    '우사': ('우', '사', '짝'),
+    '우삼': ('우', '삼', '홀'),
+    '좌사': ('좌', '사', '홀'),
+    '좌삼': ('좌', '삼', '짝')
 }
 
 # 정반대 조합 매핑 (추천 조합의 완전 반대 조합이 나왔을 때만 실패, 나머지 3개는 성공)
@@ -230,10 +230,10 @@ def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
     o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
 
     combo_scores = {
-        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
-        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50),
-        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
-        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50)
+        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
+        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50),
+        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
+        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50)
     }
 
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
@@ -271,10 +271,10 @@ def get_engine1_picks(records_tuple, exclude_axis_idx, prev_hole1=None, prev_hit
     o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
 
     combo_scores = {
-        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
-        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50),
-        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
-        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50)
+        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
+        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50),
+        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
+        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50)
     }
 
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
