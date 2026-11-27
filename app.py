@@ -72,19 +72,19 @@ if "manual_target_round" not in st.session_state:
 MAX_DATA_SIZE = 500
 ALL_COMBOS = ['우삼', '우사', '좌삼', '좌사']
 
-# 4가지 완성형 결과 매핑: 우삼홀, 우사짝, 좌삼짝, 좌사홀
+# 4가지 완성형 결과 매핑: 우사홀, 우삼짝, 좌사짝, 좌삼홀
 ITEM_FULL_MAP = {
-    '우사': '우사짝',
-    '우삼': '우삼홀',
-    '좌사': '좌사홀',
-    '좌삼': '좌삼짝'
+    '우사': '우사홀',
+    '우삼': '우삼짝',
+    '좌사': '좌사짝',
+    '좌삼': '좌삼홀'
 }
 
 ITEM_MAP = {
-    '우사': ('우', '사', '짝'),
-    '우삼': ('우', '삼', '홀'),
-    '좌사': ('좌', '사', '홀'),
-    '좌삼': ('좌', '삼', '짝')
+    '우사': ('우', '사', '홀'),
+    '우삼': ('우', '삼', '짝'),
+    '좌사': ('좌', '사', '짝'),
+    '좌삼': ('좌', '삼', '홀')
 }
 
 # 정반대 조합 매핑 (추천 조합의 완전 반대 조합이 나왔을 때만 실패, 나머지 3개는 성공)
@@ -242,7 +242,7 @@ def select_independent_single_hole(s_scores, l_scores, o_scores, prev_hole=None,
     best_axis = sorted(all_best_axes, key=lambda x: x[2], reverse=True)[0]
     return best_axis[1]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 독립 동일 조건 단폴 선택
+# 🎯 [엔진 2] 4가지 완성형(우사홀, 우삼짝, 좌사짝, 좌삼홀) 중 최고 확률 1순위 + 독립 동일 조건 단폴 선택
 def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우'
@@ -252,10 +252,10 @@ def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
     o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
 
     combo_scores = {
-        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
-        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50),
-        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
-        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50)
+        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
+        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50),
+        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
+        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50)
     }
 
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
@@ -264,7 +264,7 @@ def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None):
 
     return top_combo, single_hole
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 독립 동일 조건 단폴 선택 (선점 없음)
+# 🎯 [엔진 1] 4가지 완성형(우사홀, 우삼짝, 좌사짝, 좌삼홀) 중 최저 확률 4순위 + 독립 동일 조건 단폴 선택
 def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '우'
@@ -274,10 +274,10 @@ def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None):
     o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
 
     combo_scores = {
-        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
-        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50),
-        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
-        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50)
+        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
+        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50),
+        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
+        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50)
     }
 
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
