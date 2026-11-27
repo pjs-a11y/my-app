@@ -87,12 +87,19 @@ ITEM_MAP = {
     '좌삼': ('좌', '삼', '홀')
 }
 
-# 실제 결과 화면 표기 전용 매핑: 우사짝, 우삼홀, 좌사홀, 좌삼짝
+# 실제 결과 전용 매핑: 우사짝, 우삼홀, 좌사홀, 좌삼짝
 ACTUAL_FULL_MAP = {
     '우사': '우사짝',
     '우삼': '우삼홀',
     '좌사': '좌사홀',
     '좌삼': '좌삼짝'
+}
+
+ACTUAL_ITEM_MAP = {
+    '우사': ('우', '사', '짝'),
+    '우삼': ('우', '삼', '홀'),
+    '좌사': ('좌', '사', '홀'),
+    '좌삼': ('좌', '삼', '짝')
 }
 
 # 정반대 조합 매핑 (추천 조합의 완전 반대 조합이 나왔을 때만 실패, 나머지 3개는 성공)
@@ -185,11 +192,11 @@ def is_3marking_success(rec_combo, actual_code):
         return False
     return actual_code != OPPOSITE_COMBO_MAP[rec_combo]
 
-# 단폴 판정: 각 엔진이 골라준 단일 구멍(출발/줄/홀짝 1개)이 실제 결과 성분에 포함되었는지 확인
+# 단폴 판정: 실제 결과(우사짝, 우삼홀, 좌사홀, 좌삼짝)의 3성분 기준으로 단폴 구멍 적중 여부 확인
 def is_single_hole_hit(hole_val, actual_code):
-    if not hole_val or actual_code not in ITEM_MAP:
+    if not hole_val or actual_code not in ACTUAL_ITEM_MAP:
         return False
-    return hole_val in ITEM_MAP[actual_code]
+    return hole_val in ACTUAL_ITEM_MAP[actual_code]
 
 # 🎯 순수 3축 패턴 규칙 + 연속 장줄/칼퐁당 가속 가중치 + 최근 10회차 편향 보정
 def analyze_pure_rule_axis(stream, val1, val2):
@@ -237,22 +244,19 @@ def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, prev_hole
         (2, c_o, o_scores.get(c_o, 50))
     ]
 
-    # 선점된 축이 있으면 해당 축 제외
     available_elements = [el for el in combo_elements if el[0] != exclude_axis_idx]
     if not available_elements:
         available_elements = combo_elements
 
-    # 전회차 단폴 적중 시: 해당 축이 제외 대상이 아니라면 유지하여 선택
     if prev_hit is True and prev_hole:
         ax_idx = get_axis_idx_from_val(prev_hole)
         if ax_idx != -1 and ax_idx != exclude_axis_idx:
             return combo_elements[ax_idx][1], ax_idx
 
-    # 전회차 실패 또는 선점 축과 겹칠 시: 남은 축 중에서 최적 성분 1개 선택
     sorted_els = sorted(available_elements, key=lambda x: x[2], reverse=prefer_highest)
     return sorted_els[0][1], sorted_els[0][0]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 단폴 선택
+# 🎯 [엔진 2] 기존 분석 로직 그대로 유지
 def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None, exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우', 0
@@ -277,7 +281,7 @@ def get_engine2_picks(records_tuple, prev_hole2=None, prev_hit2=None, exclude_ax
 
     return top_combo, single_hole, ax_idx
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 단폴 선택
+# 🎯 [엔진 1] 기존 분석 로직 그대로 유지
 def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None, exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '좌', 0
@@ -303,9 +307,6 @@ def get_engine1_picks(records_tuple, prev_hole1=None, prev_hit1=None, exclude_ax
     return avoid_combo, single_hole, ax_idx
 
 # 🎯 [통합 분석 - 승률 우선 선점형 2중 엔진]
-# 1) 엔진1과 엔진2 중 누적 단폴 승률이 더 높은 엔진이 먼저 선점하여 단폴 추천
-# 2) 승률이 낮은 나머지 엔진은 선점된 축을 제외한 나머지 축 중에서 단폴 추천 (절대 안 겹침)
-# 3) 엔진1, 엔진2의 단폴 승률이 같을 때만 통합단폴 패스(PASS)
 def analyze_dual_system(records_tuple, prev_state=None, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -326,17 +327,14 @@ def analyze_dual_system(records_tuple, prev_state=None, rate1=0.0, rate2=0.0):
     r2_cmp = round(rate2, 2)
 
     if r1_cmp > r2_cmp:
-        # 엔진 1 승률이 더 높음 -> 엔진 1이 먼저 선점하고, 엔진 2는 남은 축에서 선택
         avoid1, hole1, ax1 = get_engine1_picks(records_tuple, prev_hole1, prev_hit1, exclude_axis_idx=None)
         avoid2, hole2, _ = get_engine2_picks(records_tuple, prev_hole2, prev_hit2, exclude_axis_idx=ax1)
         lead_str = f"엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
-        # 엔진 2 승률이 더 높음 -> 엔진 2가 먼저 선점하고, 엔진 1은 남은 축에서 선택
         avoid2, hole2, ax2 = get_engine2_picks(records_tuple, prev_hole2, prev_hit2, exclude_axis_idx=None)
         avoid1, hole1, _ = get_engine1_picks(records_tuple, prev_hole1, prev_hit1, exclude_axis_idx=ax2)
         lead_str = f"엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
-        # 승률이 같을 때 -> 기본 순서로 뽑되 패스 처리
         avoid2, hole2, ax2 = get_engine2_picks(records_tuple, prev_hole2, prev_hit2, exclude_axis_idx=None)
         avoid1, hole1, _ = get_engine1_picks(records_tuple, prev_hole1, prev_hit1, exclude_axis_idx=ax2)
         lead_str = f"동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
@@ -362,12 +360,10 @@ def calculate_stats(records_tuple, history_store, target_date=None):
     n = len(records_tuple)
     if n < 4: return None, {}, None, 0.0, 0.0
 
-    # 전체 누적 승률 추적 변수 (선점 우선순위 판단용)
     cum_tot = 0
     cum_single1_win = 0
     cum_single2_win = 0
 
-    # 출력용 (target_date 필터 적용 가능) 통계 변수
     tot_all = 0
     combo_tot = 0
     pass_cnt = 0
@@ -394,7 +390,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         s1_hit = is_single_hole_hit(res.get('hole1'), act)
         s2_hit = is_single_hole_hit(res.get('hole2'), act)
 
-        # 전체 누적 단폴 승률 갱신
         cum_tot += 1
         if s1_hit: cum_single1_win += 1
         if s2_hit: cum_single2_win += 1
@@ -418,7 +413,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
             if s2_hit:
                 single2_win += 1
 
-            # 통합단폴 집계: 엔진1, 엔진2 승률이 같아 패스인 경우 분모에서 제외
             if res.get('is_pass'):
                 pass_cnt += 1
             else:
@@ -560,7 +554,7 @@ else:
             else:
                 combo_ok = "통합단폴 승 🔥" if (s1_hit or s2_hit) else "통합단폴 패 ❌"
 
-            st.markdown(f"실제 결과 : **{prev_actual} ({act_full})** ➔ **{combo_ok}**")
+            st.markdown(f"실제 결과 : **{act_full}** ➔ **{combo_ok}**")
             if prev_res:
                 e1_full = f"{ITEM_FULL_MAP.get(prev_res['avoid1'], prev_res['avoid1'])} / 단폴[{prev_res.get('hole1','-')}]"
                 e2_full = f"{ITEM_FULL_MAP.get(prev_res['avoid2'], prev_res['avoid2'])} / 단폴[{prev_res.get('hole2','-')}]"
@@ -686,7 +680,8 @@ else:
                 e1_txt, e2_txt, combo_mark = "-", "-", "-"
 
             rows.append({
-                "회차": f"{rd_num}회", "실제 결과": f"{act_item} ({act_full})",
+                "회차": f"{rd_num}회",
+                "실제 결과": act_full,
                 "통합단폴": combo_mark,
                 "엔진1": e1_txt,
                 "엔진2": e2_txt
