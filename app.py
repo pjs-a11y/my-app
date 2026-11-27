@@ -229,13 +229,28 @@ def score_pure_rule_axis(stream, val1, val2):
     other_val = OPPOSITE_SINGLE_MAP[pick]
     return {pick: weight, other_val: round(100 - weight, 2)}
 
-# 🎯 [방법 ② 적용] 4순위 실제 결과 역산 배제법으로 겹치지 않고 3가지 결과를 커버하는 단폴 2구멍 추출
-def get_dual_engines_with_coverage(records_tuple, rate1=0.0, rate2=0.0):
-    valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
-    if len(valid) < 3:
-        return '좌사', '좌', '우삼', '사', '좌삼짝'
+# 🎯 각 엔진의 3마킹 조합(combo_code) 3성분(출발, 줄, 홀짝) 안에서만 단폴 1구멍 선별
+# (선점 엔진이 고른 축은 제외하고 남은 성분 중 최고점 축을 선택하여 3마킹-단폴 일치 + 동시 미적중 방어)
+def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, exclude_axis_idx=None):
+    c_s, c_l, c_o = ITEM_MAP[combo_code]
+    combo_elements = [
+        (0, c_s, s_scores.get(c_s, 50)),
+        (1, c_l, l_scores.get(c_l, 50)),
+        (2, c_o, o_scores.get(c_o, 50))
+    ]
 
-    # 1. 엔진 1·2 3마킹 조합 산출 (기존 알고리즘 그대로 유지)
+    available_elements = [el for el in combo_elements if el[0] != exclude_axis_idx]
+    if not available_elements:
+        available_elements = combo_elements
+
+    sorted_els = sorted(available_elements, key=lambda x: x[2], reverse=True)
+    return sorted_els[0][1], sorted_els[0][0]
+
+# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 해당 조합 내 최고점 단폴 선택
+def get_engine2_picks(records_tuple, exclude_axis_idx=None):
+    valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
+    if len(valid) < 3: return '우삼', '우', 0
+
     s_scores = score_pure_rule_axis([ITEM_MAP[r][0] for r in valid], '우', '좌')
     l_scores = score_pure_rule_axis([ITEM_MAP[r][1] for r in valid], '삼', '사')
     o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
@@ -248,59 +263,44 @@ def get_dual_engines_with_coverage(records_tuple, rate1=0.0, rate2=0.0):
     }
 
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
-    top_combo = sorted_combos[0][0]     # 엔진 2 추천픽
-    avoid_combo = sorted_combos[-1][0]  # 엔진 1 추천픽
+    top_combo = sorted_combos[0][0]
+    single_hole, ax_idx = select_hole_within_combo(
+        top_combo, s_scores, l_scores, o_scores, exclude_axis_idx=exclude_axis_idx
+    )
 
-    # 2. 실제 결과 4가지(우사짝, 우삼홀, 좌사홀, 좌삼짝) 중 가장 나올 확률이 낮은 4순위 실제 결과 산출
-    act_s_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][0] for r in valid], '우', '좌')
-    act_l_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][1] for r in valid], '삼', '사')
-    act_o_scores = score_pure_rule_axis([ACTUAL_ITEM_MAP[r][2] for r in valid], '홀', '짝')
+    return top_combo, single_hole, ax_idx
 
-    actual_combo_scores = {
-        code: (
-            act_s_scores.get(ACTUAL_ITEM_MAP[code][0], 50) +
-            act_l_scores.get(ACTUAL_ITEM_MAP[code][1], 50) +
-            act_o_scores.get(ACTUAL_ITEM_MAP[code][2], 50)
-        )
-        for code in ALL_COMBOS
+# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 해당 조합 내 최고점 단폴 선택
+def get_engine1_picks(records_tuple, exclude_axis_idx=None):
+    valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
+    if len(valid) < 3: return '좌사', '좌', 0
+
+    s_scores = score_pure_rule_axis([ITEM_MAP[r][0] for r in valid], '우', '좌')
+    l_scores = score_pure_rule_axis([ITEM_MAP[r][1] for r in valid], '삼', '사')
+    o_scores = score_pure_rule_axis([ITEM_MAP[r][2] for r in valid], '홀', '짝')
+
+    combo_scores = {
+        '우삼': s_scores.get('우', 50) + l_scores.get('삼', 50) + o_scores.get('짝', 50),
+        '우사': s_scores.get('우', 50) + l_scores.get('사', 50) + o_scores.get('홀', 50),
+        '좌삼': s_scores.get('좌', 50) + l_scores.get('삼', 50) + o_scores.get('홀', 50),
+        '좌사': s_scores.get('좌', 50) + l_scores.get('사', 50) + o_scores.get('짝', 50)
     }
-    # 점수가 가장 낮은 4순위 실제 결과 코드 (예: '좌삼' -> '좌삼짝')
-    worst_actual_code = sorted(actual_combo_scores.items(), key=lambda x: x[1])[0][0]
-    worst_actual_name = ACTUAL_FULL_MAP[worst_actual_code]
 
-    # 3. 4순위 실제 결과에 포함되지 않은 정반대 3성분 추출 (이 3개 중 2개를 잡으면 4순위 외 3개 결과 100% 적중)
-    w_s, w_l, w_o = ACTUAL_ITEM_MAP[worst_actual_code]
-    safe_s = OPPOSITE_SINGLE_MAP[w_s]
-    safe_l = OPPOSITE_SINGLE_MAP[w_l]
-    safe_o = OPPOSITE_SINGLE_MAP[w_o]
+    sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
+    avoid_combo = sorted_combos[-1][0]
+    single_hole, ax_idx = select_hole_within_combo(
+        avoid_combo, s_scores, l_scores, o_scores, exclude_axis_idx=exclude_axis_idx
+    )
 
-    safe_candidates = [
-        (0, safe_s, act_s_scores.get(safe_s, 50)),
-        (1, safe_l, act_l_scores.get(safe_l, 50)),
-        (2, safe_o, act_o_scores.get(safe_o, 50))
-    ]
-    # 가장 확률 높은 상위 2개 축(구멍) 선별 -> 서로 축이 겹치지 않으며 동시에 틀릴 경우는 오직 worst_actual_code 1개뿐
-    top_two_holes = sorted(safe_candidates, key=lambda x: x[2], reverse=True)[:2]
-    first_hole = top_two_holes[0][1]   # 1순위 고확률 구멍 (선점 엔진 배정)
-    second_hole = top_two_holes[1][1]  # 2순위 고확률 구멍 (후순위 엔진 배정)
+    return avoid_combo, single_hole, ax_idx
 
-    r1_cmp = round(rate1, 1)
-    r2_cmp = round(rate2, 1)
-
-    if r1_cmp > r2_cmp:
-        hole1, hole2 = first_hole, second_hole
-    else:
-        hole2, hole1 = first_hole, second_hole
-
-    return avoid_combo, hole1, top_combo, hole2, worst_actual_name
-
-# 🎯 [통합 분석 - 오늘 날짜 기준 3축 승률 우선 선점 + 3결과 커버 2중 엔진]
+# 🎯 [통합 분석 - 오늘 날짜 기준 3축 승률 우선 선점 + 3마킹 일치 보완형 2중 엔진]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
         return {
             'avoid1': '좌사', 'hole1': '좌',
-            'avoid2': '우삼', 'hole2': '사',
+            'avoid2': '우삼', 'hole2': '삼',
             'is_pass': True,
             'rate1': 0.0, 'rate2': 0.0,
             'pattern_str': '-', 'bet_guide': '⛔ 패스 추천 (데이터 부족)'
@@ -309,15 +309,17 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     r1_cmp = round(rate1, 1)
     r2_cmp = round(rate2, 1)
 
-    avoid1, hole1, avoid2, hole2, worst_act_name = get_dual_engines_with_coverage(
-        records_tuple, rate1=r1_cmp, rate2=r2_cmp
-    )
-
     if r1_cmp > r2_cmp:
+        avoid1, hole1, ax1 = get_engine1_picks(records_tuple, exclude_axis_idx=None)
+        avoid2, hole2, _ = get_engine2_picks(records_tuple, exclude_axis_idx=ax1)
         lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
@@ -326,7 +328,7 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     if is_pass:
         bet_guide = f"⛔ [오늘 3축 승률 동률({r1_cmp:.1f}%) ➔ 통합단폴 패스] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
     else:
-        bet_guide = f"🎯 [{lead_str} | `{worst_act_name}` 외 3개 커버] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
+        bet_guide = f"🎯 [{lead_str}] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
 
     return {
         'avoid1': avoid1, 'hole1': hole1,
