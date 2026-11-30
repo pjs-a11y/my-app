@@ -585,4 +585,95 @@ else:
         if len(st.session_state.records) > MAX_DATA_SIZE:
             st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
             sync_all_records_db(st.session_state.records)
-        else: add_single_record_db(curr_date, next_round
+        else: add_single_record_db(curr_date, next_round, input_val)
+        
+        if st.session_state.manual_target_round is not None:
+            st.session_state.manual_target_round += 1
+            if st.session_state.manual_target_round > 288:
+                st.session_state.manual_target_round = 1
+        st.rerun()
+
+    st.markdown("---")
+
+    st.markdown('<div class="ctrl-container">', unsafe_allow_html=True)
+    if st.button("패스", use_container_width=True, key="btn_pass"):
+        push_backup()
+        st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': "PASS"})
+        if len(st.session_state.records) > MAX_DATA_SIZE:
+            st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
+            sync_all_records_db(st.session_state.records)
+        else: add_single_record_db(curr_date, next_round, "PASS")
+        
+        if st.session_state.manual_target_round is not None:
+            st.session_state.manual_target_round += 1
+            if st.session_state.manual_target_round > 288:
+                st.session_state.manual_target_round = 1
+        st.toast(f"{next_round}회차 패스")
+        st.rerun()
+
+    if st.button("⬅ 직전회차로 이동", use_container_width=True, key="btn_prev_round"):
+        curr_target = next_round
+        if curr_target > 1:
+            st.session_state.manual_target_round = curr_target - 1
+            st.toast(f"{curr_target - 1}회차로 이동했습니다.")
+            st.rerun()
+
+    if st.button("초기화", use_container_width=True, key="btn_reset"):
+        push_backup()
+        st.session_state.records = []
+        st.session_state.history_stack = []
+        st.session_state.history_store = {}
+        st.session_state.manual_target_round = None
+        sync_all_records_db([])
+        st.rerun()
+
+    if st.button("되돌리기", use_container_width=True, key="btn_undo"):
+        if st.session_state.history_stack:
+            st.session_state.records = st.session_state.history_stack.pop()
+            st.session_state.manual_target_round = None
+            sync_all_records_db(st.session_state.records)
+            st.rerun()
+
+    export_lines = [f"{r['date']}|{r['round']}|{r['result']}" for r in records]
+    export_bytes = "\n".join(export_lines).encode("utf-8-sig")
+    st.download_button(label="📥 현재 누적 데이터 TXT 다운로드 (백업)", data=export_bytes, file_name=f"ladder_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt", mime="text/plain", use_container_width=True, key="btn_download")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    st.markdown("**오늘 세부 결과 (엔진 대조 리스트)**")
+    if len(records_tuple) >= 4 and history_picks:
+        rows = []
+        today_indices = [idx for idx, r in enumerate(records_tuple) if r[0] == curr_date]
+        for i in reversed(today_indices):
+            if i < 3: continue
+            res_prev = history_picks.get(i)
+            act_item, rd_num = records_tuple[i][2], records_tuple[i][1]
+            if act_item == "PASS": continue
+            act_full = ACTUAL_FULL_MAP.get(act_item, act_item)
+
+            if res_prev:
+                m1 = "3마킹승" if is_3marking_success(res_prev['avoid1'], act_item) else "3마킹패"
+                s1 = "단폴승 🔥" if is_single_hole_hit(res_prev.get('hole1'), act_item) else "단폴패"
+                m2 = "3마킹승" if is_3marking_success(res_prev['avoid2'], act_item) else "3마킹패"
+                s2 = "단폴승 🔥" if is_single_hole_hit(res_prev.get('hole2'), act_item) else "단폴패"
+
+                if res_prev.get('is_pass'):
+                    combo_mark = "패스 ⛔"
+                else:
+                    combo_mark = "승 🎯" if (is_single_hole_hit(res_prev.get('hole1'), act_item) or is_single_hole_hit(res_prev.get('hole2'), act_item)) else "패 ❌"
+
+                e1_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid1'], '-')}[{res_prev.get('hole1', '-')}] ({m1}/{s1})"
+                e2_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid2'], '-')}[{res_prev.get('hole2', '-')}] ({m2}/{s2})"
+            else:
+                e1_txt, e2_txt, combo_mark = "-", "-", "-"
+
+            rows.append({
+                "회차": f"{rd_num}회",
+                "실제 결과": act_full,
+                "통합단폴": combo_mark,
+                "엔진1": e1_txt,
+                "엔진2": e2_txt
+            })
+        if rows: st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        else: st.markdown("오늘 유효한 회차가 없습니다.")
