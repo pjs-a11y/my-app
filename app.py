@@ -229,13 +229,14 @@ def score_pure_rule_axis(stream, val1, val2):
     other_val = OPPOSITE_SINGLE_MAP[pick]
     return {pick: weight, other_val: round(100 - weight, 2)}
 
-# 🎯 각 엔진의 3마킹 조합(combo_code) 3성분(출발, 줄, 홀짝) 안에서 단폴 1구멍 선별
-def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, exclude_axis_idx=None):
+# 🎯 베이지안 사후 확률 보정 + 비둘기집 원리 기반 2축 분할 점유 단폴 선별
+# (패턴 점수 × 오늘 해당 축 실제 적중률 가중치로 상위 2축을 분할 점유하여 함정 축 회피)
+def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     c_s, c_l, c_o = ITEM_MAP[combo_code]
     combo_elements = [
-        (0, c_s, s_scores.get(c_s, 50)),
-        (1, c_l, l_scores.get(c_l, 50)),
-        (2, c_o, o_scores.get(c_o, 50))
+        (0, c_s, s_scores.get(c_s, 50) * (1.0 + axis_acc[0])),
+        (1, c_l, l_scores.get(c_l, 50) * (1.0 + axis_acc[1])),
+        (2, c_o, o_scores.get(c_o, 50) * (1.0 + axis_acc[2]))
     ]
 
     available_elements = [el for el in combo_elements if el[0] != exclude_axis_idx]
@@ -245,8 +246,8 @@ def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, exclude_a
     sorted_els = sorted(available_elements, key=lambda x: x[2], reverse=True)
     return sorted_els[0][1], sorted_els[0][0]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 해당 조합 내 최고점 단폴 선택
-def get_engine2_picks(records_tuple, exclude_axis_idx=None):
+# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 베이지안 보정 정방향 단폴 선택
+def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우', 0
 
@@ -264,13 +265,13 @@ def get_engine2_picks(records_tuple, exclude_axis_idx=None):
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     top_combo = sorted_combos[0][0]
     single_hole, ax_idx = select_hole_within_combo(
-        top_combo, s_scores, l_scores, o_scores, exclude_axis_idx=exclude_axis_idx
+        top_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc, exclude_axis_idx=exclude_axis_idx
     )
 
     return top_combo, single_hole, ax_idx
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 해당 조합 내 최고점 단폴 선택
-def get_engine1_picks(records_tuple, exclude_axis_idx=None):
+# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 베이지안 보정 정방향 단폴 선택
+def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '좌', 0
 
@@ -288,13 +289,13 @@ def get_engine1_picks(records_tuple, exclude_axis_idx=None):
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     avoid_combo = sorted_combos[-1][0]
     single_hole, ax_idx = select_hole_within_combo(
-        avoid_combo, s_scores, l_scores, o_scores, exclude_axis_idx=exclude_axis_idx
+        avoid_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc, exclude_axis_idx=exclude_axis_idx
     )
 
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 오늘 3축 승률 높은 쪽 선점 / 낮은 쪽은 알고리즘 산출 단폴의 반대로 추천]
-def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
+# 🎯 [통합 분석 - 오늘 3축 승률 선점 + 비둘기집 2축 분할 점유 & 베이지안 보정 2중 엔진]
+def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5, 0.5)):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
         return {
@@ -309,21 +310,18 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     r2_cmp = round(rate2, 1)
 
     if r1_cmp > r2_cmp:
-        # 엔진 1 승률이 높음 -> 엔진 1 그대로 선점, 엔진 2는 알고리즘 산출 후 반대로 추천
-        avoid1, hole1, ax1 = get_engine1_picks(records_tuple, exclude_axis_idx=None)
-        avoid2, raw_hole2, _ = get_engine2_picks(records_tuple, exclude_axis_idx=ax1)
-        hole2 = OPPOSITE_SINGLE_MAP[raw_hole2]
+        # 엔진 1 승률이 높음 -> 엔진 1이 고기대치 1축 선점, 엔진 2는 남은 2축 중 최고 기대치 축 정방향 점유
+        avoid1, hole1, ax1 = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
+        avoid2, hole2, _ = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax1)
         lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
-        # 엔진 2 승률이 높음 -> 엔진 2 그대로 선점, 엔진 1은 알고리즘 산출 후 반대로 추천
-        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
-        avoid1, raw_hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
-        hole1 = OPPOSITE_SINGLE_MAP[raw_hole1]
+        # 엔진 2 승률이 높음 -> 엔진 2가 고기대치 1축 선점, 엔진 1은 남은 2축 중 최고 기대치 축 정방향 점유
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
-        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
-        avoid1, raw_hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
-        hole1 = OPPOSITE_SINGLE_MAP[raw_hole1]
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
@@ -345,7 +343,7 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
 
 def calculate_stats(records_tuple, history_store, target_date=None):
     n = len(records_tuple)
-    if n < 4: return None, {}, {}
+    if n < 4: return None, {}, {}, {}
 
     daily_tracker = {}
 
@@ -364,13 +362,17 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         past_sub = records_tuple[:i]
 
         if rec_date not in daily_tracker:
-            daily_tracker[rec_date] = {'tot': 0, 'm1': 0, 'm2': 0}
+            daily_tracker[rec_date] = {'tot': 0, 'm1': 0, 'm2': 0, 'ax_hits': [0, 0, 0]}
 
         d_info = daily_tracker[rec_date]
         curr_r1 = (d_info['m1'] / d_info['tot'] * 100.0) if d_info['tot'] > 0 else 0.0
         curr_r2 = (d_info['m2'] / d_info['tot'] * 100.0) if d_info['tot'] > 0 else 0.0
+        curr_ax_acc = tuple(
+            (d_info['ax_hits'][k] / d_info['tot']) if d_info['tot'] > 0 else 0.5
+            for k in range(3)
+        )
 
-        res = analyze_dual_system(past_sub, rate1=curr_r1, rate2=curr_r2)
+        res = analyze_dual_system(past_sub, rate1=curr_r1, rate2=curr_r2, axis_acc=curr_ax_acc)
         history_picks[i] = res
 
         if act not in ALL_COMBOS:
@@ -380,6 +382,17 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         m2_hit = is_3marking_success(res['avoid2'], act)
         s1_hit = is_single_hole_hit(res.get('hole1'), act)
         s2_hit = is_single_hole_hit(res.get('hole2'), act)
+
+        # 각 축별(출발 0, 줄 1, 홀짝 2) 순수 패턴 예측의 실제 적중 여부 기록 (베이지안 사후 확률 갱신용)
+        valid_past = [r[2] for r in past_sub if r[2] in ALL_COMBOS]
+        if len(valid_past) >= 3:
+            p_s, _ = analyze_pure_rule_axis([ITEM_MAP[r][0] for r in valid_past], '우', '좌')
+            p_l, _ = analyze_pure_rule_axis([ITEM_MAP[r][1] for r in valid_past], '삼', '사')
+            p_o, _ = analyze_pure_rule_axis([ITEM_MAP[r][2] for r in valid_past], '홀', '짝')
+            act_s, act_l, act_o = ACTUAL_ITEM_MAP[act]
+            if p_s == act_s: d_info['ax_hits'][0] += 1
+            if p_l == act_l: d_info['ax_hits'][1] += 1
+            if p_o == act_o: d_info['ax_hits'][2] += 1
 
         d_info['tot'] += 1
         if m1_hit: d_info['m1'] += 1
@@ -404,11 +417,15 @@ def calculate_stats(records_tuple, history_store, target_date=None):
                 if s1_hit or s2_hit:
                     combo_single_win += 1
 
-    daily_rates = {}
+    daily_info_map = {}
     for dt_k, val in daily_tracker.items():
         r1 = (val['m1'] / val['tot'] * 100.0) if val['tot'] > 0 else 0.0
         r2 = (val['m2'] / val['tot'] * 100.0) if val['tot'] > 0 else 0.0
-        daily_rates[dt_k] = (r1, r2)
+        ax_acc = tuple(
+            (val['ax_hits'][k] / val['tot']) if val['tot'] > 0 else 0.5
+            for k in range(3)
+        )
+        daily_info_map[dt_k] = (r1, r2, ax_acc)
 
     stats = {
         'tot_all': tot_all,
@@ -420,7 +437,7 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         'single2_win': single2_win, 'single2_lose': tot_all - single2_win, 'single2_rate': (single2_win/tot_all*100.0) if tot_all > 0 else 0.0,
         'combo_single_win': combo_single_win, 'combo_single_lose': combo_tot - combo_single_win, 'combo_single_rate': (combo_single_win/combo_tot*100.0) if combo_tot > 0 else 0.0,
     }
-    return stats, history_picks, daily_rates
+    return stats, history_picks, daily_info_map
 
 if not st.session_state.records:
     st.session_state.records = load_data()
@@ -499,7 +516,7 @@ else:
 
     st.markdown("---")
 
-    recent_stat, history_picks, daily_rates = calculate_stats(records_tuple, st.session_state.get("history_store", {}))
+    recent_stat, history_picks, daily_info_map = calculate_stats(records_tuple, st.session_state.get("history_store", {}))
     recent_cnt = len(records)
     st.markdown(f"**누적 엔진 성적 (최근 {recent_cnt}개 기준)**")
     if recent_stat:
@@ -550,8 +567,8 @@ else:
 
     st.markdown("---")
 
-    today_r1, today_r2 = daily_rates.get(curr_date, (0.0, 0.0))
-    curr_res = analyze_dual_system(records_tuple, rate1=today_r1, rate2=today_r2)
+    today_r1, today_r2, today_ax_acc = daily_info_map.get(curr_date, (0.0, 0.0, (0.5, 0.5, 0.5)))
+    curr_res = analyze_dual_system(records_tuple, rate1=today_r1, rate2=today_r2, axis_acc=today_ax_acc)
 
     if curr_res:
         next_rd_key = f"{curr_date}_{next_round}"
