@@ -303,13 +303,13 @@ def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=
 
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 베이지안 사후 확률 보정(함정 축 배제 + 상위 2축 선택) 후 최종 단폴 반전 추천]
+# 🎯 [통합 분석 - 내부 알고리즘 정방향 계산 + 화면 표시 전용 단폴 반전]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5, 0.5)):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
         return {
-            'avoid1': '좌사', 'hole1': '우',
-            'avoid2': '우삼', 'hole2': '삼',
+            'avoid1': '좌사', 'hole1': '좌', 'disp_hole1': '우',
+            'avoid2': '우삼', 'hole2': '사', 'disp_hole2': '삼',
             'is_pass': True,
             'rate1': 0.0, 'rate2': 0.0,
             'pattern_str': '-', 'bet_guide': '⛔ 패스 추천 (데이터 부족)'
@@ -319,33 +319,33 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5,
     r2_cmp = round(rate2, 1)
 
     if r1_cmp > r2_cmp:
-        avoid1, raw_hole1, ax1 = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
-        avoid2, raw_hole2, _ = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax1)
+        avoid1, hole1, ax1 = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
+        avoid2, hole2, _ = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax1)
         lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
-        avoid2, raw_hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
-        avoid1, raw_hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
-        avoid2, raw_hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
-        avoid1, raw_hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
-    # 산출된 엔진 1, 엔진 2 단폴을 모두 반대로 전환 추천
-    hole1 = OPPOSITE_SINGLE_MAP[raw_hole1]
-    hole2 = OPPOSITE_SINGLE_MAP[raw_hole2]
+    # 보여주기 전용 단폴 반전 값 (알고리즘 계산 및 집계는 hole1, hole2 그대로 사용)
+    disp_hole1 = OPPOSITE_SINGLE_MAP[hole1]
+    disp_hole2 = OPPOSITE_SINGLE_MAP[hole2]
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
     is_pass = (r1_cmp == r2_cmp)
 
     if is_pass:
-        bet_guide = f"⛔ [오늘 3축 승률 동률({r1_cmp:.1f}%) ➔ 통합단폴 패스] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
+        bet_guide = f"⛔ [오늘 3축 승률 동률({r1_cmp:.1f}%) ➔ 통합단폴 패스] 엔진1:`[{disp_hole1}]` / 엔진2:`[{disp_hole2}]`"
     else:
-        bet_guide = f"🎯 [{lead_str} | 베이지안 반전] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
+        bet_guide = f"🎯 [{lead_str} | 베이지안 보정] 엔진1:`[{disp_hole1}]` / 엔진2:`[{disp_hole2}]`"
 
     return {
-        'avoid1': avoid1, 'hole1': hole1,
-        'avoid2': avoid2, 'hole2': hole2,
+        'avoid1': avoid1, 'hole1': hole1, 'disp_hole1': disp_hole1,
+        'avoid2': avoid2, 'hole2': hole2, 'disp_hole2': disp_hole2,
         'is_pass': is_pass,
         'rate1': r1_cmp, 'rate2': r2_cmp,
         'pattern_str': pattern_display,
@@ -571,8 +571,8 @@ else:
 
             st.markdown(f"실제 결과 : **{act_full}** ➔ **{combo_ok}**")
             if prev_res:
-                e1_full = f"{ITEM_FULL_MAP.get(prev_res['avoid1'], prev_res['avoid1'])} / 단폴[{prev_res.get('hole1','-')}]"
-                e2_full = f"{ITEM_FULL_MAP.get(prev_res['avoid2'], prev_res['avoid2'])} / 단폴[{prev_res.get('hole2','-')}]"
+                e1_full = f"{ITEM_FULL_MAP.get(prev_res['avoid1'], prev_res['avoid1'])} / 단폴[{prev_res.get('disp_hole1', prev_res.get('hole1','-'))}]"
+                e2_full = f"{ITEM_FULL_MAP.get(prev_res['avoid2'], prev_res['avoid2'])} / 단폴[{prev_res.get('disp_hole2', prev_res.get('hole2','-'))}]"
                 st.markdown(f"🎯 **엔진1 : {e1_full}** ➔ {avoid1_ok} / {single1_ok}")
                 st.markdown(f"🎯 **엔진2 : {e2_full}** ➔ {avoid2_ok} / {single2_ok}")
 
@@ -589,8 +589,8 @@ else:
     st.markdown(f"📢 **[배팅 가이드]: {curr_res['bet_guide']}**")
     st.markdown(f"📊 **최근 진행 흐름**: `{curr_res['pattern_str']}`")
     
-    e1_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid1'], curr_res['avoid1'])} / 단폴[{curr_res['hole1']}]"
-    e2_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid2'], curr_res['avoid2'])} / 단폴[{curr_res['hole2']}]"
+    e1_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid1'], curr_res['avoid1'])} / 단폴[{curr_res['disp_hole1']}]"
+    e2_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid2'], curr_res['avoid2'])} / 단폴[{curr_res['disp_hole2']}]"
     
     st.markdown(f"🎯 **[엔진 1]: `{e1_disp}`** `[반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid1']]]} 제외]`")
     st.markdown(f"🎯 **[엔진 2]: `{e2_disp}`** `[반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid2']]]} 제외]`")
@@ -690,8 +690,8 @@ else:
                 else:
                     combo_mark = "승 🎯" if (is_single_hole_hit(res_prev.get('hole1'), act_item) or is_single_hole_hit(res_prev.get('hole2'), act_item)) else "패 ❌"
 
-                e1_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid1'], '-')}[{res_prev.get('hole1', '-')}] ({m1}/{s1})"
-                e2_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid2'], '-')}[{res_prev.get('hole2', '-')}] ({m2}/{s2})"
+                e1_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid1'], '-')}[{res_prev.get('disp_hole1', res_prev.get('hole1', '-'))}] ({m1}/{s1})"
+                e2_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid2'], '-')}[{res_prev.get('disp_hole2', res_prev.get('hole2', '-'))}] ({m2}/{s2})"
             else:
                 e1_txt, e2_txt, combo_mark = "-", "-", "-"
 
