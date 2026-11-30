@@ -229,9 +229,8 @@ def score_pure_rule_axis(stream, val1, val2):
     other_val = OPPOSITE_SINGLE_MAP[pick]
     return {pick: weight, other_val: round(100 - weight, 2)}
 
-# 🎯 4. 사다리 짝성(Parity) 대칭성을 이용한 [교차 방어 배팅]
-# 두 엔진 3마킹 조합의 공통 성분(교집합)을 선점 엔진에 배정하고,
-# 후순위 엔진은 공통 축을 제외한 나머지 2개 축 중 최고점 정방향 성분을 선택해 교차 방어
+# 🎯 선점 엔진: 두 3마킹 조합의 교집합(공통축) 선점
+# 후순위 엔진: 오늘 3축 1위 엔진의 3마킹 조합 내 남은 축 중 최고점 정방향 배정
 def get_parity_cross_defense_picks(records_tuple, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -256,7 +255,7 @@ def get_parity_cross_defense_picks(records_tuple, rate1=0.0, rate2=0.0):
     e2_items = ITEM_MAP[top_combo]
     all_scores = [s_scores, l_scores, o_scores]
 
-    # 두 조합의 공통 성분(교집합 축) 탐색
+    # 두 3마킹 조합의 교집합(공통 성분 축) 탐색
     shared_candidates = []
     for ax_idx in range(3):
         if e1_items[ax_idx] == e2_items[ax_idx]:
@@ -268,37 +267,39 @@ def get_parity_cross_defense_picks(records_tuple, rate1=0.0, rate2=0.0):
     r2_cmp = round(rate2, 1)
 
     if r1_cmp > r2_cmp:
-        # 엔진 1 선점
+        # 오늘 3축 1위 = 엔진 1 (lead_items = e1_items)
+        lead_items = e1_items
         if has_shared:
             shared_candidates.sort(key=lambda x: x[2], reverse=True)
             lead_ax, hole1, _ = shared_candidates[0]
         else:
-            e1_els = [(i, e1_items[i], all_scores[i].get(e1_items[i], 50)) for i in range(3)]
-            e1_els.sort(key=lambda x: x[2], reverse=True)
-            lead_ax, hole1, _ = e1_els[0]
+            lead_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3)]
+            lead_els.sort(key=lambda x: x[2], reverse=True)
+            lead_ax, hole1, _ = lead_els[0]
 
-        # 엔진 2 교차 방어 (선점 축 제외 후 남은 2축 중 최고점 정방향)
-        e2_rem = [(i, e2_items[i], all_scores[i].get(e2_items[i], 50)) for i in range(3) if i != lead_ax]
-        e2_rem.sort(key=lambda x: x[2], reverse=True)
-        hole2 = e2_rem[0][1]
+        # 후순위 엔진(엔진 2)도 오늘 3축 1위(엔진 1)의 3마킹 조합 내 남은 2축 중 최고점 선택
+        rem_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3) if i != lead_ax]
+        rem_els.sort(key=lambda x: x[2], reverse=True)
+        hole2 = rem_els[0][1]
     else:
-        # 엔진 2 선점 (또는 동률 시 기본 배치)
+        # 오늘 3축 1위 = 엔진 2 (lead_items = e2_items)
+        lead_items = e2_items
         if has_shared:
             shared_candidates.sort(key=lambda x: x[2], reverse=True)
             lead_ax, hole2, _ = shared_candidates[0]
         else:
-            e2_els = [(i, e2_items[i], all_scores[i].get(e2_items[i], 50)) for i in range(3)]
-            e2_els.sort(key=lambda x: x[2], reverse=True)
-            lead_ax, hole2, _ = e2_els[0]
+            lead_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3)]
+            lead_els.sort(key=lambda x: x[2], reverse=True)
+            lead_ax, hole2, _ = lead_els[0]
 
-        # 엔진 1 교차 방어 (선점 축 제외 후 남은 2축 중 최고점 정방향)
-        e1_rem = [(i, e1_items[i], all_scores[i].get(e1_items[i], 50)) for i in range(3) if i != lead_ax]
-        e1_rem.sort(key=lambda x: x[2], reverse=True)
-        hole1 = e1_rem[0][1]
+        # 후순위 엔진(엔진 1)도 오늘 3축 1위(엔진 2)의 3마킹 조합 내 남은 2축 중 최고점 선택
+        rem_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3) if i != lead_ax]
+        rem_els.sort(key=lambda x: x[2], reverse=True)
+        hole1 = rem_els[0][1]
 
     return avoid_combo, hole1, top_combo, hole2, has_shared
 
-# 🎯 [통합 분석 - 오늘 3축 승률 선점 + 짝성 대칭성 교차 방어 2중 엔진]
+# 🎯 [통합 분석 - 오늘 3축 승률 선점(교집합) + 후순위 3축 1위 조합 배정 2중 엔진]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -317,7 +318,7 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
         records_tuple, rate1=r1_cmp, rate2=r2_cmp
     )
 
-    mode_tag = "공통축 선점+교차방어" if has_shared else "대칭축 교차방어"
+    mode_tag = "교집합 선점+3축1위 보완" if has_shared else "3축1위 2축 분할점유"
 
     if r1_cmp > r2_cmp:
         lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%) | {mode_tag}"
