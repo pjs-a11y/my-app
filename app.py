@@ -229,8 +229,8 @@ def score_pure_rule_axis(stream, val1, val2):
     other_val = OPPOSITE_SINGLE_MAP[pick]
     return {pick: weight, other_val: round(100 - weight, 2)}
 
-# 🎯 선점 엔진: 두 3마킹 조합의 교집합(공통축) 선점
-# 후순위 엔진: 오늘 3축 1위 엔진의 3마킹 조합 내 남은 축 중 최고점 정방향 배정
+# 🎯 선점 엔진: 두 3마킹 조합의 공통 성분(교집합) 선점 (없으면 자신의 3마킹 조합 내 최고점 축 선점)
+# 후순위 엔진(오늘 3축 승률 1위): 선점 엔진이 잡은 공통 축을 제외한 나머지 2개 축 중 자신의 3마킹 조합 내 최고점 정방향 교차 방어
 def get_parity_cross_defense_picks(records_tuple, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -255,7 +255,7 @@ def get_parity_cross_defense_picks(records_tuple, rate1=0.0, rate2=0.0):
     e2_items = ITEM_MAP[top_combo]
     all_scores = [s_scores, l_scores, o_scores]
 
-    # 두 3마킹 조합의 교집합(공통 성분 축) 탐색
+    # 엔진 1과 엔진 2의 3마킹 조합(avoid1, avoid2) 공통 성분(교집합) 탐색
     shared_candidates = []
     for ax_idx in range(3):
         if e1_items[ax_idx] == e2_items[ax_idx]:
@@ -267,39 +267,39 @@ def get_parity_cross_defense_picks(records_tuple, rate1=0.0, rate2=0.0):
     r2_cmp = round(rate2, 1)
 
     if r1_cmp > r2_cmp:
-        # 오늘 3축 1위 = 엔진 1 (lead_items = e1_items)
-        lead_items = e1_items
+        # 오늘 3축 승률 1위 = 엔진 1 (후순위 교차 방어 역할)
+        # 선점 엔진 = 엔진 2 (공통 축 최우선 선점, 없으면 자신의 3마킹 조합 내 최고점 축 선점)
         if has_shared:
             shared_candidates.sort(key=lambda x: x[2], reverse=True)
-            lead_ax, hole1, _ = shared_candidates[0]
+            shared_ax, hole2, _ = shared_candidates[0]
         else:
-            lead_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3)]
-            lead_els.sort(key=lambda x: x[2], reverse=True)
-            lead_ax, hole1, _ = lead_els[0]
+            e2_els = [(i, e2_items[i], all_scores[i].get(e2_items[i], 50)) for i in range(3)]
+            e2_els.sort(key=lambda x: x[2], reverse=True)
+            shared_ax, hole2, _ = e2_els[0]
 
-        # 후순위 엔진(엔진 2)도 오늘 3축 1위(엔진 1)의 3마킹 조합 내 남은 2축 중 최고점 선택
-        rem_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3) if i != lead_ax]
-        rem_els.sort(key=lambda x: x[2], reverse=True)
-        hole2 = rem_els[0][1]
+        # 후순위 엔진(오늘 3축 1위 엔진 1): 선점 축 제외 후 자신의 3마킹 조합(e1_items) 내 최고점 정방향 선택
+        e1_rem = [(i, e1_items[i], all_scores[i].get(e1_items[i], 50)) for i in range(3) if i != shared_ax]
+        e1_rem.sort(key=lambda x: x[2], reverse=True)
+        hole1 = e1_rem[0][1]
     else:
-        # 오늘 3축 1위 = 엔진 2 (lead_items = e2_items)
-        lead_items = e2_items
+        # 오늘 3축 승률 1위 = 엔진 2 (후순위 교차 방어 역할)
+        # 선점 엔진 = 엔진 1 (공통 축 최우선 선점, 없으면 자신의 3마킹 조합 내 최고점 축 선점)
         if has_shared:
             shared_candidates.sort(key=lambda x: x[2], reverse=True)
-            lead_ax, hole2, _ = shared_candidates[0]
+            shared_ax, hole1, _ = shared_candidates[0]
         else:
-            lead_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3)]
-            lead_els.sort(key=lambda x: x[2], reverse=True)
-            lead_ax, hole2, _ = lead_els[0]
+            e1_els = [(i, e1_items[i], all_scores[i].get(e1_items[i], 50)) for i in range(3)]
+            e1_els.sort(key=lambda x: x[2], reverse=True)
+            shared_ax, hole1, _ = e1_els[0]
 
-        # 후순위 엔진(엔진 1)도 오늘 3축 1위(엔진 2)의 3마킹 조합 내 남은 2축 중 최고점 선택
-        rem_els = [(i, lead_items[i], all_scores[i].get(lead_items[i], 50)) for i in range(3) if i != lead_ax]
-        rem_els.sort(key=lambda x: x[2], reverse=True)
-        hole1 = rem_els[0][1]
+        # 후순위 엔진(오늘 3축 1위 엔진 2): 선점 축 제외 후 자신의 3마킹 조합(e2_items) 내 최고점 정방향 선택
+        e2_rem = [(i, e2_items[i], all_scores[i].get(e2_items[i], 50)) for i in range(3) if i != shared_ax]
+        e2_rem.sort(key=lambda x: x[2], reverse=True)
+        hole2 = e2_rem[0][1]
 
     return avoid_combo, hole1, top_combo, hole2, has_shared
 
-# 🎯 [통합 분석 - 오늘 3축 승률 선점(교집합) + 후순위 3축 1위 조합 배정 2중 엔진]
+# 🎯 [통합 분석 - 교집합 선점 + 오늘 3축 승률 1위 교차 방어 2중 엔진]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -318,12 +318,12 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
         records_tuple, rate1=r1_cmp, rate2=r2_cmp
     )
 
-    mode_tag = "교집합 선점+3축1위 보완" if has_shared else "3축1위 2축 분할점유"
+    mode_tag = "교집합 선점+3축1위 교차방어" if has_shared else "최고축 선점+3축1위 교차방어"
 
     if r1_cmp > r2_cmp:
-        lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%) | {mode_tag}"
+        lead_str = f"선점:엔진2 / 방어:엔진1({r1_cmp:.1f}% > {r2_cmp:.1f}%) | {mode_tag}"
     elif r2_cmp > r1_cmp:
-        lead_str = f"오늘 3축 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%) | {mode_tag}"
+        lead_str = f"선점:엔진1 / 방어:엔진2({r2_cmp:.1f}% > {r1_cmp:.1f}%) | {mode_tag}"
     else:
         lead_str = f"오늘 3축 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
@@ -585,95 +585,4 @@ else:
         if len(st.session_state.records) > MAX_DATA_SIZE:
             st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
             sync_all_records_db(st.session_state.records)
-        else: add_single_record_db(curr_date, next_round, input_val)
-        
-        if st.session_state.manual_target_round is not None:
-            st.session_state.manual_target_round += 1
-            if st.session_state.manual_target_round > 288:
-                st.session_state.manual_target_round = 1
-        st.rerun()
-
-    st.markdown("---")
-
-    st.markdown('<div class="ctrl-container">', unsafe_allow_html=True)
-    if st.button("패스", use_container_width=True, key="btn_pass"):
-        push_backup()
-        st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': "PASS"})
-        if len(st.session_state.records) > MAX_DATA_SIZE:
-            st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
-            sync_all_records_db(st.session_state.records)
-        else: add_single_record_db(curr_date, next_round, "PASS")
-        
-        if st.session_state.manual_target_round is not None:
-            st.session_state.manual_target_round += 1
-            if st.session_state.manual_target_round > 288:
-                st.session_state.manual_target_round = 1
-        st.toast(f"{next_round}회차 패스")
-        st.rerun()
-
-    if st.button("⬅ 직전회차로 이동", use_container_width=True, key="btn_prev_round"):
-        curr_target = next_round
-        if curr_target > 1:
-            st.session_state.manual_target_round = curr_target - 1
-            st.toast(f"{curr_target - 1}회차로 이동했습니다.")
-            st.rerun()
-
-    if st.button("초기화", use_container_width=True, key="btn_reset"):
-        push_backup()
-        st.session_state.records = []
-        st.session_state.history_stack = []
-        st.session_state.history_store = {}
-        st.session_state.manual_target_round = None
-        sync_all_records_db([])
-        st.rerun()
-
-    if st.button("되돌리기", use_container_width=True, key="btn_undo"):
-        if st.session_state.history_stack:
-            st.session_state.records = st.session_state.history_stack.pop()
-            st.session_state.manual_target_round = None
-            sync_all_records_db(st.session_state.records)
-            st.rerun()
-
-    export_lines = [f"{r['date']}|{r['round']}|{r['result']}" for r in records]
-    export_bytes = "\n".join(export_lines).encode("utf-8-sig")
-    st.download_button(label="📥 현재 누적 데이터 TXT 다운로드 (백업)", data=export_bytes, file_name=f"ladder_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt", mime="text/plain", use_container_width=True, key="btn_download")
-    st.markdown('</div>', unsafe_allow_html=True)
-
-    st.markdown("---")
-
-    st.markdown("**오늘 세부 결과 (엔진 대조 리스트)**")
-    if len(records_tuple) >= 4 and history_picks:
-        rows = []
-        today_indices = [idx for idx, r in enumerate(records_tuple) if r[0] == curr_date]
-        for i in reversed(today_indices):
-            if i < 3: continue
-            res_prev = history_picks.get(i)
-            act_item, rd_num = records_tuple[i][2], records_tuple[i][1]
-            if act_item == "PASS": continue
-            act_full = ACTUAL_FULL_MAP.get(act_item, act_item)
-
-            if res_prev:
-                m1 = "3마킹승" if is_3marking_success(res_prev['avoid1'], act_item) else "3마킹패"
-                s1 = "단폴승 🔥" if is_single_hole_hit(res_prev.get('hole1'), act_item) else "단폴패"
-                m2 = "3마킹승" if is_3marking_success(res_prev['avoid2'], act_item) else "3마킹패"
-                s2 = "단폴승 🔥" if is_single_hole_hit(res_prev.get('hole2'), act_item) else "단폴패"
-
-                if res_prev.get('is_pass'):
-                    combo_mark = "패스 ⛔"
-                else:
-                    combo_mark = "승 🎯" if (is_single_hole_hit(res_prev.get('hole1'), act_item) or is_single_hole_hit(res_prev.get('hole2'), act_item)) else "패 ❌"
-
-                e1_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid1'], '-')}[{res_prev.get('hole1', '-')}] ({m1}/{s1})"
-                e2_txt = f"{ITEM_FULL_MAP.get(res_prev['avoid2'], '-')}[{res_prev.get('hole2', '-')}] ({m2}/{s2})"
-            else:
-                e1_txt, e2_txt, combo_mark = "-", "-", "-"
-
-            rows.append({
-                "회차": f"{rd_num}회",
-                "실제 결과": act_full,
-                "통합단폴": combo_mark,
-                "엔진1": e1_txt,
-                "엔진2": e2_txt
-            })
-        if rows: st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-        else: st.markdown("오늘 유효한 회차가 없습니다.")
+        else: add_single_record_db(curr_date, next_round
