@@ -241,11 +241,10 @@ def check_high_entropy_zone(records_tuple):
     weak_axes = sum(1 for w in (w_s, w_l, w_o) if w < 82.0)
     return weak_axes >= 2
 
-# 🎯 [1번 + 2번 + 3번 통합 단폴 선별]
-# 1) 오늘 적중률 하위 1개 축(함정 축) 배제 후 상위 2개 축 유지 (2번 베이지안)
-# 2) 기대점수(패턴점수 × 오늘 적중률) 및 저엔트로피(확률 격차) 기준으로 정렬 (2번 + 3번)
-# 3) 선점 엔진 축 제외 후 남은 1개 축을 정방향 분할 점유 (1번 비둘기집 원리)
-def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
+# 🎯 [2번 + 3번 통합 단폴 선별]
+# 1) 오늘 적중률 하위 1개 축(함정 축) 자동 배제 후 상위 2개 축 유지 (2번 베이지안)
+# 2) 실전 기대점수(패턴 예측점수 × 오늘 해당 축 적중률) 우선, 동률 시 저엔트로피(확률 격차) 순 정렬 (2번 + 3번)
+def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=(0.5, 0.5, 0.5)):
     c_s, c_l, c_o = ITEM_MAP[combo_code]
     w_s = max(axis_acc[0], 0.01)
     w_l = max(axis_acc[1], 0.01)
@@ -265,17 +264,12 @@ def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=
     sorted_by_acc = sorted(combo_elements, key=lambda x: x[2], reverse=True)
     top_two_axes = sorted_by_acc[:2]
 
-    # 1번 전략: 선점 엔진 축 제외 후 남은 축 분할 점유
-    available_elements = [el for el in top_two_axes if el[0] != exclude_axis_idx]
-    if not available_elements:
-        available_elements = [el for el in combo_elements if el[0] != exclude_axis_idx] or combo_elements
-
-    # 기대점수(패턴점수 × 오늘 적중률) 우선, 동률 시 저엔트로피(확률 격차) 순 정렬
-    sorted_els = sorted(available_elements, key=lambda x: (x[3], x[4]), reverse=True)
+    # 실전 기대점수(패턴점수 × 오늘 적중률) 우선, 동률 시 저엔트로피(확률 격차) 순 선택
+    sorted_els = sorted(top_two_axes, key=lambda x: (x[3], x[4]), reverse=True)
     return sorted_els[0][1], sorted_els[0][0]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 1·2·3 통합 정방향 단폴 선택
-def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
+# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 2·3번 통합 정방향 단폴 선택
+def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5)):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우', 0
 
@@ -293,13 +287,13 @@ def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     top_combo = sorted_combos[0][0]
     single_hole, ax_idx = select_hole_within_combo(
-        top_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc, exclude_axis_idx=exclude_axis_idx
+        top_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc
     )
 
     return top_combo, single_hole, ax_idx
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 1·2·3 통합 정방향 단폴 선택
-def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
+# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 2·3번 통합 정방향 단폴 선택
+def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5)):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '좌', 0
 
@@ -317,12 +311,12 @@ def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     avoid_combo = sorted_combos[-1][0]
     single_hole, ax_idx = select_hole_within_combo(
-        avoid_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc, exclude_axis_idx=exclude_axis_idx
+        avoid_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc
     )
 
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 1번(비둘기집 2축 분할) + 2번(베이지안 함정축 배제) + 3번(고엔트로피 패스)]
+# 🎯 [통합 분석 - 2번(베이지안 함정축 배제 & 기대점수) + 3번(고엔트로피 혼조 자동 패스)]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5, 0.5)):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -337,17 +331,14 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5,
     r1_cmp = round(rate1, 1)
     r2_cmp = round(rate2, 1)
 
+    avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc)
+    avoid2, hole2, _ = get_engine2_picks(records_tuple, axis_acc=axis_acc)
+
     if r1_cmp > r2_cmp:
-        avoid1, hole1, ax1 = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
-        avoid2, hole2, _ = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax1)
-        lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
+        lead_str = f"오늘 3축 엔진1 우세({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
-        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
-        avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
-        lead_str = f"오늘 3축 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
+        lead_str = f"오늘 3축 엔진2 우세({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
-        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=None)
-        avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
@@ -359,7 +350,7 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5,
     elif is_high_entropy:
         bet_guide = f"⛔ [고엔트로피 혼조구간(82점 미만 2축↑) ➔ 통합단폴 패스] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
     else:
-        bet_guide = f"🎯 [{lead_str} | 1·2·3 통합 GO] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
+        bet_guide = f"🎯 [{lead_str} | 2·3 통합 GO] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
 
     return {
         'avoid1': avoid1, 'hole1': hole1,
