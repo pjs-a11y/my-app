@@ -68,6 +68,8 @@ if "show_bulk" not in st.session_state:
     st.session_state.show_bulk = False
 if "manual_target_round" not in st.session_state:
     st.session_state.manual_target_round = None
+if "manual_target_date" not in st.session_state:
+    st.session_state.manual_target_date = None
 
 MAX_DATA_SIZE = 500
 ALL_COMBOS = ['우삼', '우사', '좌삼', '좌사']
@@ -241,35 +243,28 @@ def check_high_entropy_zone(records_tuple):
     weak_axes = sum(1 for w in (w_s, w_l, w_o) if w < 82.0)
     return weak_axes >= 2
 
-# 🎯 [2번 + 3번 통합 단폴 선별]
-# 1) 오늘 적중률 하위 1개 축(함정 축) 자동 배제 후 상위 2개 축 유지 (2번 베이지안)
-# 2) 실전 기대점수(패턴 예측점수 × 오늘 해당 축 적중률) 우선, 동률 시 저엔트로피(확률 격차) 순 정렬 (2번 + 3번)
-def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=(0.5, 0.5, 0.5)):
+# 🎯 [1번 + 3번 통합 단폴 선별]
+def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, exclude_axis_idx=None):
     c_s, c_l, c_o = ITEM_MAP[combo_code]
-    w_s = max(axis_acc[0], 0.01)
-    w_l = max(axis_acc[1], 0.01)
-    w_o = max(axis_acc[2], 0.01)
-
     s_spread = abs(s_scores.get(c_s, 50) - s_scores.get(OPPOSITE_SINGLE_MAP[c_s], 50))
     l_spread = abs(l_scores.get(c_l, 50) - l_scores.get(OPPOSITE_SINGLE_MAP[c_l], 50))
     o_spread = abs(o_scores.get(c_o, 50) - o_scores.get(OPPOSITE_SINGLE_MAP[c_o], 50))
 
     combo_elements = [
-        (0, c_s, axis_acc[0], s_scores.get(c_s, 50) * w_s, s_spread),
-        (1, c_l, axis_acc[1], l_scores.get(c_l, 50) * w_l, l_spread),
-        (2, c_o, axis_acc[2], o_scores.get(c_o, 50) * w_o, o_spread)
+        (0, c_s, s_spread, s_scores.get(c_s, 50)),
+        (1, c_l, l_spread, l_scores.get(c_l, 50)),
+        (2, c_o, o_spread, o_scores.get(c_o, 50))
     ]
 
-    # 2번 전략: 오늘 적중률이 가장 낮은 하위 1개 축(함정 축) 배제 -> 상위 2개 축만 후보 유지
-    sorted_by_acc = sorted(combo_elements, key=lambda x: x[2], reverse=True)
-    top_two_axes = sorted_by_acc[:2]
+    available_elements = [el for el in combo_elements if el[0] != exclude_axis_idx]
+    if not available_elements:
+        available_elements = combo_elements
 
-    # 실전 기대점수(패턴점수 × 오늘 적중률) 우선, 동률 시 저엔트로피(확률 격차) 순 선택
-    sorted_els = sorted(top_two_axes, key=lambda x: (x[3], x[4]), reverse=True)
+    sorted_els = sorted(available_elements, key=lambda x: (x[2], x[3]), reverse=True)
     return sorted_els[0][1], sorted_els[0][0]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 2·3번 통합 정방향 단폴 선택
-def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5)):
+# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 1·3번 통합 정방향 단폴 선택
+def get_engine2_picks(records_tuple, exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우', 0
 
@@ -287,13 +282,13 @@ def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5)):
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     top_combo = sorted_combos[0][0]
     single_hole, ax_idx = select_hole_within_combo(
-        top_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc
+        top_combo, s_scores, l_scores, o_scores, exclude_axis_idx=exclude_axis_idx
     )
 
     return top_combo, single_hole, ax_idx
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 2·3번 통합 정방향 단폴 선택
-def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5)):
+# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 1·3번 통합 정방향 단폴 선택
+def get_engine1_picks(records_tuple, exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '좌', 0
 
@@ -311,13 +306,13 @@ def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5)):
     sorted_combos = sorted(combo_scores.items(), key=lambda x: x[1], reverse=True)
     avoid_combo = sorted_combos[-1][0]
     single_hole, ax_idx = select_hole_within_combo(
-        avoid_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc
+        avoid_combo, s_scores, l_scores, o_scores, exclude_axis_idx=exclude_axis_idx
     )
 
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 2번(베이지안 함정축 배제 & 기대점수) + 3번(고엔트로피 혼조 자동 패스)]
-def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5, 0.5)):
+# 🎯 [통합 분석 - 1번(비둘기집 2축 분할 점유) + 3번(고엔트로피 혼조 자동 패스)]
+def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
         return {
@@ -331,14 +326,17 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5,
     r1_cmp = round(rate1, 1)
     r2_cmp = round(rate2, 1)
 
-    avoid1, hole1, _ = get_engine1_picks(records_tuple, axis_acc=axis_acc)
-    avoid2, hole2, _ = get_engine2_picks(records_tuple, axis_acc=axis_acc)
-
     if r1_cmp > r2_cmp:
-        lead_str = f"오늘 3축 엔진1 우세({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
+        avoid1, hole1, ax1 = get_engine1_picks(records_tuple, exclude_axis_idx=None)
+        avoid2, hole2, _ = get_engine2_picks(records_tuple, exclude_axis_idx=ax1)
+        lead_str = f"오늘 3축 엔진1 선점({r1_cmp:.1f}% > {r2_cmp:.1f}%)"
     elif r2_cmp > r1_cmp:
-        lead_str = f"오늘 3축 엔진2 우세({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
+        lead_str = f"오늘 3축 엔진2 선점({r2_cmp:.1f}% > {r1_cmp:.1f}%)"
     else:
+        avoid2, hole2, ax2 = get_engine2_picks(records_tuple, exclude_axis_idx=None)
+        avoid1, hole1, _ = get_engine1_picks(records_tuple, exclude_axis_idx=ax2)
         lead_str = f"오늘 3축 동률({r1_cmp:.1f}% == {r2_cmp:.1f}%)"
 
     pattern_display = " ➔ ".join(valid[-4:]) if valid else "-"
@@ -350,7 +348,7 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5,
     elif is_high_entropy:
         bet_guide = f"⛔ [고엔트로피 혼조구간(82점 미만 2축↑) ➔ 통합단폴 패스] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
     else:
-        bet_guide = f"🎯 [{lead_str} | 2·3 통합 GO] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
+        bet_guide = f"🎯 [{lead_str} | 1·3 통합 GO] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
 
     return {
         'avoid1': avoid1, 'hole1': hole1,
@@ -382,17 +380,13 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         past_sub = records_tuple[:i]
 
         if rec_date not in daily_tracker:
-            daily_tracker[rec_date] = {'tot': 0, 'm1': 0, 'm2': 0, 'ax_hits': [0, 0, 0]}
+            daily_tracker[rec_date] = {'tot': 0, 'm1': 0, 'm2': 0}
 
         d_info = daily_tracker[rec_date]
         curr_r1 = (d_info['m1'] / d_info['tot'] * 100.0) if d_info['tot'] > 0 else 0.0
         curr_r2 = (d_info['m2'] / d_info['tot'] * 100.0) if d_info['tot'] > 0 else 0.0
-        curr_ax_acc = tuple(
-            (d_info['ax_hits'][k] / d_info['tot']) if d_info['tot'] > 0 else 0.5
-            for k in range(3)
-        )
 
-        res = analyze_dual_system(past_sub, rate1=curr_r1, rate2=curr_r2, axis_acc=curr_ax_acc)
+        res = analyze_dual_system(past_sub, rate1=curr_r1, rate2=curr_r2)
         history_picks[i] = res
 
         if act not in ALL_COMBOS:
@@ -402,17 +396,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         m2_hit = is_3marking_success(res['avoid2'], act)
         s1_hit = is_single_hole_hit(res.get('hole1'), act)
         s2_hit = is_single_hole_hit(res.get('hole2'), act)
-
-        # 출발(0), 줄(1), 홀짝(2) 3개 축 각각의 오늘 적중률 실시간 집계
-        valid_past = [r[2] for r in past_sub if r[2] in ALL_COMBOS]
-        if len(valid_past) >= 3:
-            p_s, _ = analyze_pure_rule_axis([ITEM_MAP[r][0] for r in valid_past], '우', '좌')
-            p_l, _ = analyze_pure_rule_axis([ITEM_MAP[r][1] for r in valid_past], '삼', '사')
-            p_o, _ = analyze_pure_rule_axis([ITEM_MAP[r][2] for r in valid_past], '홀', '짝')
-            act_s, act_l, act_o = ACTUAL_ITEM_MAP[act]
-            if p_s == act_s: d_info['ax_hits'][0] += 1
-            if p_l == act_l: d_info['ax_hits'][1] += 1
-            if p_o == act_o: d_info['ax_hits'][2] += 1
 
         d_info['tot'] += 1
         if m1_hit: d_info['m1'] += 1
@@ -437,15 +420,11 @@ def calculate_stats(records_tuple, history_store, target_date=None):
                 if s1_hit or s2_hit:
                     combo_single_win += 1
 
-    daily_info_map = {}
+    daily_rates = {}
     for dt_k, val in daily_tracker.items():
         r1 = (val['m1'] / val['tot'] * 100.0) if val['tot'] > 0 else 0.0
         r2 = (val['m2'] / val['tot'] * 100.0) if val['tot'] > 0 else 0.0
-        ax_acc = tuple(
-            (val['ax_hits'][k] / val['tot']) if val['tot'] > 0 else 0.5
-            for k in range(3)
-        )
-        daily_info_map[dt_k] = (r1, r2, ax_acc)
+        daily_rates[dt_k] = (r1, r2)
 
     stats = {
         'tot_all': tot_all,
@@ -457,7 +436,7 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         'single2_win': single2_win, 'single2_lose': tot_all - single2_win, 'single2_rate': (single2_win/tot_all*100.0) if tot_all > 0 else 0.0,
         'combo_single_win': combo_single_win, 'combo_single_lose': combo_tot - combo_single_win, 'combo_single_rate': (combo_single_win/combo_tot*100.0) if combo_tot > 0 else 0.0,
     }
-    return stats, history_picks, daily_info_map
+    return stats, history_picks, daily_rates
 
 if not st.session_state.records:
     st.session_state.records = load_data()
@@ -487,6 +466,7 @@ if st.session_state.show_bulk:
             st.toast(f"총 {len(found_items)}개 일괄 등록 완료!")
             st.session_state.show_bulk = False
             st.session_state.manual_target_round = None
+            st.session_state.manual_target_date = None
             st.rerun()
     if col_b2.button("❌ 취소", use_container_width=True):
         st.session_state.show_bulk = False
@@ -514,14 +494,15 @@ else:
         st.markdown(f"**DB 마지막 입력: {last_rec['date']} / {last_rec['round']}회차**")
     
     with col_sync:
-        if st.button("⏰ 현재 회차로 점프", use_container_width=True):
-            st.session_state.manual_target_round = real_round_num
+        if st.button("⏰ 현재 회차로 점프", use_container_width=True, key="btn_jump_now"):
+            st.session_state.manual_target_round = int(real_round_num)
+            st.session_state.manual_target_date = str(real_date_str)
             st.toast(f"오늘 ({real_date_str}) {real_round_num}회차로 이동했습니다!")
             st.rerun()
 
     if st.session_state.manual_target_round is not None:
-        next_round = st.session_state.manual_target_round
-        curr_date = real_date_str
+        next_round = int(st.session_state.manual_target_round)
+        curr_date = st.session_state.manual_target_date or real_date_str
     else:
         if last_rec['round'] >= 288:
             next_round = 1
@@ -530,13 +511,13 @@ else:
             next_round = last_rec['round'] + 1
             curr_date = last_rec['date']
 
-    if st.button("📋 텍스트 대량 추가", use_container_width=True):
+    if st.button("📋 텍스트 대량 추가", use_container_width=True, key="btn_open_bulk"):
         st.session_state.show_bulk = True
         st.rerun()
 
     st.markdown("---")
 
-    recent_stat, history_picks, daily_info_map = calculate_stats(records_tuple, st.session_state.get("history_store", {}))
+    recent_stat, history_picks, daily_rates = calculate_stats(records_tuple, st.session_state.get("history_store", {}))
     recent_cnt = len(records)
     st.markdown(f"**누적 엔진 성적 (최근 {recent_cnt}개 기준)**")
     if recent_stat:
@@ -587,14 +568,14 @@ else:
 
     st.markdown("---")
 
-    today_r1, today_r2, today_ax_acc = daily_info_map.get(curr_date, (0.0, 0.0, (0.5, 0.5, 0.5)))
-    curr_res = analyze_dual_system(records_tuple, rate1=today_r1, rate2=today_r2, axis_acc=today_ax_acc)
+    today_r1, today_r2 = daily_rates.get(curr_date, (0.0, 0.0))
+    curr_res = analyze_dual_system(records_tuple, rate1=today_r1, rate2=today_r2)
 
     if curr_res:
         next_rd_key = f"{curr_date}_{next_round}"
         st.session_state.history_store[next_rd_key] = curr_res
 
-    st.markdown(f"**이번회차 엔진 분석 ( {next_round}회차 )**")
+    st.markdown(f"**이번회차 엔진 분석 ( {curr_date} / {next_round}회차 )**")
     st.markdown(f"📢 **[배팅 가이드]: {curr_res['bet_guide']}**")
     st.markdown(f"📊 **최근 진행 흐름**: `{curr_res['pattern_str']}`")
     
@@ -605,14 +586,14 @@ else:
     st.markdown(f"🎯 **[엔진 2]: `{e2_disp}`** `[반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid2']]]} 제외]`")
 
     st.markdown("---")
-    st.markdown("**결과 입력**")
+    st.markdown(f"**결과 입력 ({curr_date} / {next_round}회차)**")
 
     input_val = st.segmented_control(
         label="결과 선택",
         options=ALL_COMBOS,
         selection_mode="single",
         label_visibility="collapsed",
-        key=f"seg_ctrl_{len(records)}_{records[-1]['round'] if records else 0}"
+        key=f"seg_ctrl_{len(records)}_{curr_date}_{next_round}"
     )
 
     if input_val:
@@ -627,6 +608,8 @@ else:
             st.session_state.manual_target_round += 1
             if st.session_state.manual_target_round > 288:
                 st.session_state.manual_target_round = 1
+                base_dt = st.session_state.manual_target_date or curr_date
+                st.session_state.manual_target_date = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
         st.rerun()
 
     st.markdown("---")
@@ -644,6 +627,8 @@ else:
             st.session_state.manual_target_round += 1
             if st.session_state.manual_target_round > 288:
                 st.session_state.manual_target_round = 1
+                base_dt = st.session_state.manual_target_date or curr_date
+                st.session_state.manual_target_date = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
         st.toast(f"{next_round}회차 패스")
         st.rerun()
 
@@ -651,6 +636,8 @@ else:
         curr_target = next_round
         if curr_target > 1:
             st.session_state.manual_target_round = curr_target - 1
+            if st.session_state.manual_target_date is None:
+                st.session_state.manual_target_date = curr_date
             st.toast(f"{curr_target - 1}회차로 이동했습니다.")
             st.rerun()
 
@@ -660,6 +647,7 @@ else:
         st.session_state.history_stack = []
         st.session_state.history_store = {}
         st.session_state.manual_target_round = None
+        st.session_state.manual_target_date = None
         sync_all_records_db([])
         st.rerun()
 
@@ -667,6 +655,7 @@ else:
         if st.session_state.history_stack:
             st.session_state.records = st.session_state.history_stack.pop()
             st.session_state.manual_target_round = None
+            st.session_state.manual_target_date = None
             sync_all_records_db(st.session_state.records)
             st.rerun()
 
