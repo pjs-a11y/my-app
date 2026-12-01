@@ -29,16 +29,16 @@ st.markdown("""
     h1, h2, h3 { display: none !important; }
     p, div, span { font-size: 0.8rem !important; line-height: 1.3 !important; }
 
-    div[data-testid="stSegmentedControl"] { width: 100% !important; }
-    div[data-testid="stSegmentedControl"] > div {
+    .input-row div[data-testid="stHorizontalBlock"] {
         display: flex !important; flex-direction: row !important;
-        width: 100% !important; gap: 2px !important;
+        width: 100% !important; gap: 4px !important;
     }
-    div[data-testid="stSegmentedControl"] button {
-        flex: 1 1 25% !important; width: 25% !important;
-        max-width: 25% !important; min-width: 0px !important;
-        padding: 0.3rem 0rem !important; font-size: 0.85rem !important;
-        font-weight: bold !important; height: 38px !important;
+    .input-row div[data-testid="column"] {
+        flex: 1 1 25% !important; width: 25% !important; min-width: 0px !important;
+    }
+    .input-row .stButton>button {
+        padding: 0.45rem 0rem !important; font-size: 0.9rem !important;
+        font-weight: bold !important; width: 100% !important; height: 42px !important;
     }
 
     .ctrl-container .stButton { width: 100% !important; margin-bottom: 0.2rem !important; }
@@ -60,21 +60,22 @@ st.markdown("""
 
 if "records" not in st.session_state:
     st.session_state.records = []
+if "db_loaded" not in st.session_state:
+    st.session_state.db_loaded = False
 if "history_store" not in st.session_state:
     st.session_state.history_store = {}
 if "history_stack" not in st.session_state:
     st.session_state.history_stack = []
 if "show_bulk" not in st.session_state:
     st.session_state.show_bulk = False
-if "manual_target_round" not in st.session_state:
-    st.session_state.manual_target_round = None
-if "manual_target_date" not in st.session_state:
-    st.session_state.manual_target_date = None
+if "target_date" not in st.session_state:
+    st.session_state.target_date = None
+if "target_round" not in st.session_state:
+    st.session_state.target_round = None
 
 MAX_DATA_SIZE = 500
 ALL_COMBOS = ['우삼', '우사', '좌삼', '좌사']
 
-# 엔진 분석 및 추천 조합 매핑 (기존 그대로 유지)
 ITEM_FULL_MAP = {
     '우사': '우사홀',
     '우삼': '우삼짝',
@@ -89,7 +90,6 @@ ITEM_MAP = {
     '좌삼': ('좌', '삼', '홀')
 }
 
-# 실제 결과 화면 표기 및 단폴 적중 판정 전용 매핑: 우사짝, 우삼홀, 좌사홀, 좌삼짝
 ACTUAL_FULL_MAP = {
     '우사': '우사짝',
     '우삼': '우삼홀',
@@ -104,7 +104,6 @@ ACTUAL_ITEM_MAP = {
     '좌삼': ('좌', '삼', '짝')
 }
 
-# 정반대 조합 매핑 (추천 조합의 완전 반대 조합이 나왔을 때만 실패, 나머지 3개는 성공)
 OPPOSITE_COMBO_MAP = {
     '우삼': '좌사',
     '좌사': '우삼',
@@ -127,12 +126,11 @@ def get_current_realtime_round():
     current_round = (total_minutes // 5) + 1
     if current_round > 288:
         current_round = 288
-    return now.strftime("%Y-%m-%d"), current_round
+    return now.strftime("%Y-%m-%d"), int(current_round)
 
 def normalize_and_sort_records(rec_list):
     if not rec_list:
         return []
-    # 같은 날짜·회차 중복 입력 시 최신 입력값으로 덮어쓰고 날짜·회차 순 정렬
     dedup = {}
     for r in rec_list:
         dt_s = str(r['date']).strip()
@@ -142,7 +140,7 @@ def normalize_and_sort_records(rec_list):
     return sorted_list[-MAX_DATA_SIZE:]
 
 def load_data():
-    if not supabase: 
+    if not supabase:
         return []
     try:
         res = supabase.table("ladder_records").select("date, round, result, id").order("id", desc=True).limit(MAX_DATA_SIZE).execute()
@@ -157,7 +155,7 @@ def load_data():
             ]
             return normalize_and_sort_records(raw_list)
         return []
-    except Exception: 
+    except Exception:
         return []
 
 def sync_all_records_db(records):
@@ -179,7 +177,6 @@ def sync_all_records_db(records):
 def add_single_record_db(date_str, round_num, result_str):
     if supabase:
         try:
-            # 같은 날짜·회차가 이미 존재하면 먼저 삭제 후 삽입하여 중복/순서 꼬임 방지
             supabase.table("ladder_records").delete().eq("date", str(date_str)).eq("round", int(round_num)).execute()
             supabase.table("ladder_records").insert({"date": str(date_str), "round": int(round_num), "result": str(result_str)}).execute()
         except Exception: pass
@@ -188,19 +185,16 @@ def push_backup():
     st.session_state.history_stack.append(copy.deepcopy(st.session_state.records))
     if len(st.session_state.history_stack) > 10: st.session_state.history_stack.pop(0)
 
-# 추천 조합의 '정반대 조합'이 실제 결과로 나왔을 때만 실패(False), 나머지 3개 조합이 나오면 성공(True)
 def is_3marking_success(rec_combo, actual_code):
     if rec_combo not in OPPOSITE_COMBO_MAP or actual_code not in ALL_COMBOS:
         return False
     return actual_code != OPPOSITE_COMBO_MAP[rec_combo]
 
-# 단폴 판정: 실제 결과(우사짝, 우삼홀, 좌사홀, 좌삼짝)의 3성분 기준으로 단폴 구멍 적중 여부 확인
 def is_single_hole_hit(hole_val, actual_code):
     if not hole_val or actual_code not in ACTUAL_ITEM_MAP:
         return False
     return hole_val in ACTUAL_ITEM_MAP[actual_code]
 
-# 🎯 순수 3축 패턴 규칙 + 연속 장줄/칼퐁당 가속 가중치 + 최근 10회차 편향 보정
 def analyze_pure_rule_axis(stream, val1, val2):
     n = len(stream)
     if n < 3: return val1, 70
@@ -238,9 +232,6 @@ def score_pure_rule_axis(stream, val1, val2):
     return {pick: weight, other_val: round(100 - weight, 2)}
 
 # 🎯 [1번 + 2번 통합 단폴 선별]
-# 1) 오늘 적중률이 가장 낮은 하위 1개 축(함정 축) 자동 배제 후 상위 2개 축 유지 (2번 베이지안)
-# 2) 선점 엔진 축 제외 후 남은 축 분할 점유 (1번 비둘기집 원리)
-# 3) 실전 기대점수(패턴 예측점수 × 오늘 해당 축 적중률)가 가장 높은 성분 정방향 선택
 def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     c_s, c_l, c_o = ITEM_MAP[combo_code]
     w_s = max(axis_acc[0], 0.01)
@@ -263,7 +254,6 @@ def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=
     sorted_els = sorted(available_elements, key=lambda x: x[3], reverse=True)
     return sorted_els[0][1], sorted_els[0][0]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 1·2번 통합 정방향 단폴 선택
 def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우', 0
@@ -284,10 +274,8 @@ def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=
     single_hole, ax_idx = select_hole_within_combo(
         top_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc, exclude_axis_idx=exclude_axis_idx
     )
-
     return top_combo, single_hole, ax_idx
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 1·2번 통합 정방향 단폴 선택
 def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '좌', 0
@@ -308,10 +296,8 @@ def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=
     single_hole, ax_idx = select_hole_within_combo(
         avoid_combo, s_scores, l_scores, o_scores, axis_acc=axis_acc, exclude_axis_idx=exclude_axis_idx
     )
-
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 1번(비둘기집 2축 분할 점유) + 2번(베이지안 함정 축 배제 & 기대점수)]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5, 0.5)):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -361,14 +347,12 @@ def calculate_stats(records_tuple, history_store, target_date=None):
     if n < 4: return None, {}, {}
 
     daily_tracker = {}
-
     tot_all = 0
     combo_tot = 0
     pass_cnt = 0
     avoid1_win, avoid2_win = 0, 0
     single1_win, single2_win = 0, 0
     combo_single_win = 0
-
     history_picks = {}
 
     for i in range(3, n):
@@ -414,15 +398,10 @@ def calculate_stats(records_tuple, history_store, target_date=None):
 
         if not target_date or rec_date == target_date:
             tot_all += 1
-            if m1_hit:
-                avoid1_win += 1
-            if s1_hit:
-                single1_win += 1
-
-            if m2_hit:
-                avoid2_win += 1
-            if s2_hit:
-                single2_win += 1
+            if m1_hit: avoid1_win += 1
+            if s1_hit: single1_win += 1
+            if m2_hit: avoid2_win += 1
+            if s2_hit: single2_win += 1
 
             if res.get('is_pass'):
                 pass_cnt += 1
@@ -453,10 +432,38 @@ def calculate_stats(records_tuple, history_store, target_date=None):
     }
     return stats, history_picks, daily_info_map
 
-if not st.session_state.records:
+# 최초 1회만 DB 로드
+if not st.session_state.db_loaded:
     st.session_state.records = load_data()
+    st.session_state.db_loaded = True
 
 records = st.session_state.records
+
+# 현재 입력 대상 날짜/회차 초기화 (없으면 DB 마지막 기록의 다음 회차로 설정)
+if records and (st.session_state.target_date is None or st.session_state.target_round is None):
+    last_r = records[-1]
+    if last_r['round'] >= 288:
+        st.session_state.target_round = 1
+        st.session_state.target_date = (datetime.strptime(last_r['date'], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    else:
+        st.session_state.target_round = int(last_r['round']) + 1
+        st.session_state.target_date = str(last_r['date'])
+
+def record_and_advance(date_s, round_n, val):
+    push_backup()
+    st.session_state.records.append({'date': str(date_s), 'round': int(round_n), 'result': str(val)})
+    st.session_state.records = normalize_and_sort_records(st.session_state.records)
+    add_single_record_db(date_s, round_n, val)
+
+    # 점프한 날짜·회차 기준으로 정확히 +1회차 전진 (절대 과거로 돌아가지 않음)
+    nxt_rd = int(round_n) + 1
+    nxt_dt = str(date_s)
+    if nxt_rd > 288:
+        nxt_rd = 1
+        nxt_dt = (datetime.strptime(nxt_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    st.session_state.target_round = nxt_rd
+    st.session_state.target_date = nxt_dt
+
 records_tuple = tuple((r['date'], r['round'], r['result']) for r in records)
 
 if st.session_state.show_bulk:
@@ -465,7 +472,7 @@ if st.session_state.show_bulk:
     b_start_rd = st.number_input("시작 회차 번호", min_value=1, max_value=288, value=1)
     raw_text = st.text_area("텍스트 붙여넣기", height=180, placeholder="예시:\n우사 우삼 좌사 좌삼 우사")
     col_b1, col_b2 = st.columns(2)
-    if col_b1.button("📥 데이터 일괄 추가", use_container_width=True):
+    if col_b1.button("📥 데이터 일괄 추가", use_container_width=True, key="btn_bulk_save"):
         found_items = re.findall(r'우사|우삼|좌사|좌삼', raw_text)
         if found_items:
             push_backup()
@@ -478,12 +485,12 @@ if st.session_state.show_bulk:
                     curr_dt = curr_dt + timedelta(days=1)
             st.session_state.records = normalize_and_sort_records(st.session_state.records)
             sync_all_records_db(st.session_state.records)
+            st.session_state.target_date = curr_dt.strftime("%Y-%m-%d")
+            st.session_state.target_round = curr_rd
             st.toast(f"총 {len(found_items)}개 일괄 등록 완료!")
             st.session_state.show_bulk = False
-            st.session_state.manual_target_round = None
-            st.session_state.manual_target_date = None
             st.rerun()
-    if col_b2.button("❌ 취소", use_container_width=True):
+    if col_b2.button("❌ 취소", use_container_width=True, key="btn_bulk_cancel"):
         st.session_state.show_bulk = False
         st.rerun()
 
@@ -491,40 +498,32 @@ elif not records:
     st.markdown("**⚙️ 최초 환경 설정**")
     init_date = st.date_input("날짜 선택", datetime.now())
     init_round = st.number_input("시작 회차 번호", min_value=1, max_value=288, value=1)
-    sel = st.segmented_control(label="첫 결과 선택", options=ALL_COMBOS, selection_mode="single", label_visibility="collapsed", key="init_seg_ctrl")
-    if sel:
-        push_backup()
-        dt_s, rd_n = init_date.strftime("%Y-%m-%d"), int(init_round)
-        st.session_state.records.append({'date': dt_s, 'round': rd_n, 'result': sel})
-        add_single_record_db(dt_s, rd_n, sel)
-        st.rerun()
+    st.markdown('<div class="input-row">', unsafe_allow_html=True)
+    cols = st.columns(4)
+    for idx, opt in enumerate(ALL_COMBOS):
+        if cols[idx].button(opt, use_container_width=True, key=f"init_btn_{opt}"):
+            dt_s, rd_n = init_date.strftime("%Y-%m-%d"), int(init_round)
+            record_and_advance(dt_s, rd_n, opt)
+            st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
 
 else:
     real_date_str, real_round_num = get_current_realtime_round()
     last_rec = records[-1]
-    
+    curr_date = str(st.session_state.target_date)
+    next_round = int(st.session_state.target_round)
+
     col_info, col_sync = st.columns([2, 1])
     with col_info:
         st.markdown(f"**현재 실제 시각: {real_date_str} / {real_round_num}회차 진행 중**")
         st.markdown(f"**DB 마지막 입력: {last_rec['date']} / {last_rec['round']}회차**")
-    
+
     with col_sync:
         if st.button("⏰ 현재 회차로 점프", use_container_width=True, key="btn_jump_now"):
-            st.session_state.manual_target_round = int(real_round_num)
-            st.session_state.manual_target_date = str(real_date_str)
+            st.session_state.target_date = real_date_str
+            st.session_state.target_round = real_round_num
             st.toast(f"오늘 ({real_date_str}) {real_round_num}회차로 이동했습니다!")
             st.rerun()
-
-    if st.session_state.manual_target_round is not None:
-        next_round = int(st.session_state.manual_target_round)
-        curr_date = st.session_state.manual_target_date or real_date_str
-    else:
-        if last_rec['round'] >= 288:
-            next_round = 1
-            curr_date = (datetime.strptime(last_rec['date'], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
-        else:
-            next_round = last_rec['round'] + 1
-            curr_date = last_rec['date']
 
     if st.button("📋 텍스트 대량 추가", use_container_width=True, key="btn_open_bulk"):
         st.session_state.show_bulk = True
@@ -593,66 +592,36 @@ else:
     st.markdown(f"**이번회차 엔진 분석 ( {curr_date} / {next_round}회차 )**")
     st.markdown(f"📢 **[배팅 가이드]: {curr_res['bet_guide']}**")
     st.markdown(f"📊 **최근 진행 흐름**: `{curr_res['pattern_str']}`")
-    
+
     e1_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid1'], curr_res['avoid1'])} / 단폴[{curr_res['hole1']}]"
     e2_disp = f"{ITEM_FULL_MAP.get(curr_res['avoid2'], curr_res['avoid2'])} / 단폴[{curr_res['hole2']}]"
-    
+
     st.markdown(f"🎯 **[엔진 1]: `{e1_disp}`** `[반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid1']]]} 제외]`")
     st.markdown(f"🎯 **[엔진 2]: `{e2_disp}`** `[반대 {ITEM_FULL_MAP[OPPOSITE_COMBO_MAP[curr_res['avoid2']]]} 제외]`")
 
     st.markdown("---")
-    st.markdown(f"**결과 입력 ({curr_date} / {next_round}회차)**")
+    st.markdown(f"**결과 입력 ( {curr_date} / {next_round}회차 )**")
 
-    input_val = st.segmented_control(
-        label="결과 선택",
-        options=ALL_COMBOS,
-        selection_mode="single",
-        label_visibility="collapsed",
-        key=f"seg_ctrl_{len(records)}_{curr_date}_{next_round}"
-    )
-
-    if input_val:
-        push_backup()
-        st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': input_val})
-        st.session_state.records = normalize_and_sort_records(st.session_state.records)
-        add_single_record_db(curr_date, next_round, input_val)
-        
-        if st.session_state.manual_target_round is not None:
-            next_manual_rd = int(st.session_state.manual_target_round) + 1
-            base_dt = st.session_state.manual_target_date or curr_date
-            if next_manual_rd > 288:
-                next_manual_rd = 1
-                base_dt = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
-            st.session_state.manual_target_round = next_manual_rd
-            st.session_state.manual_target_date = base_dt
-        st.rerun()
+    st.markdown('<div class="input-row">', unsafe_allow_html=True)
+    cols_in = st.columns(4)
+    for idx, opt in enumerate(ALL_COMBOS):
+        if cols_in[idx].button(opt, use_container_width=True, key=f"btn_in_{opt}"):
+            record_and_advance(curr_date, next_round, opt)
+            st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
 
     st.markdown("---")
 
     st.markdown('<div class="ctrl-container">', unsafe_allow_html=True)
     if st.button("패스", use_container_width=True, key="btn_pass"):
-        push_backup()
-        st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': "PASS"})
-        st.session_state.records = normalize_and_sort_records(st.session_state.records)
-        add_single_record_db(curr_date, next_round, "PASS")
-        
-        if st.session_state.manual_target_round is not None:
-            next_manual_rd = int(st.session_state.manual_target_round) + 1
-            base_dt = st.session_state.manual_target_date or curr_date
-            if next_manual_rd > 288:
-                next_manual_rd = 1
-                base_dt = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
-            st.session_state.manual_target_round = next_manual_rd
-            st.session_state.manual_target_date = base_dt
-        st.toast(f"{next_round}회차 패스")
+        record_and_advance(curr_date, next_round, "PASS")
+        st.toast(f"{curr_date} {next_round}회차 패스")
         st.rerun()
 
     if st.button("⬅ 직전회차로 이동", use_container_width=True, key="btn_prev_round"):
-        curr_target = next_round
-        if curr_target > 1:
-            st.session_state.manual_target_round = curr_target - 1
-            st.session_state.manual_target_date = curr_date
-            st.toast(f"{curr_target - 1}회차로 이동했습니다.")
+        if next_round > 1:
+            st.session_state.target_round = next_round - 1
+            st.toast(f"{curr_date} {next_round - 1}회차로 이동했습니다.")
             st.rerun()
 
     if st.button("초기화", use_container_width=True, key="btn_reset"):
@@ -660,17 +629,22 @@ else:
         st.session_state.records = []
         st.session_state.history_stack = []
         st.session_state.history_store = {}
-        st.session_state.manual_target_round = None
-        st.session_state.manual_target_date = None
+        st.session_state.target_date = None
+        st.session_state.target_round = None
         sync_all_records_db([])
         st.rerun()
 
     if st.button("되돌리기", use_container_width=True, key="btn_undo"):
         if st.session_state.history_stack:
             st.session_state.records = st.session_state.history_stack.pop()
-            st.session_state.manual_target_round = None
-            st.session_state.manual_target_date = None
             sync_all_records_db(st.session_state.records)
+            if st.session_state.records:
+                lr = st.session_state.records[-1]
+                st.session_state.target_date = lr['date']
+                st.session_state.target_round = lr['round'] + 1 if lr['round'] < 288 else 1
+            else:
+                st.session_state.target_date = None
+                st.session_state.target_round = None
             st.rerun()
 
     export_lines = [f"{r['date']}|{r['round']}|{r['result']}" for r in records]
