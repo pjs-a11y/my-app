@@ -129,21 +129,33 @@ def get_current_realtime_round():
         current_round = 288
     return now.strftime("%Y-%m-%d"), current_round
 
+def normalize_and_sort_records(rec_list):
+    if not rec_list:
+        return []
+    # 같은 날짜·회차 중복 입력 시 최신 입력값으로 덮어쓰고 날짜·회차 순 정렬
+    dedup = {}
+    for r in rec_list:
+        dt_s = str(r['date']).strip()
+        rd_n = int(r['round'])
+        dedup[(dt_s, rd_n)] = {'date': dt_s, 'round': rd_n, 'result': str(r['result']).strip()}
+    sorted_list = sorted(dedup.values(), key=lambda x: (x['date'], x['round']))
+    return sorted_list[-MAX_DATA_SIZE:]
+
 def load_data():
     if not supabase: 
         return []
     try:
         res = supabase.table("ladder_records").select("date, round, result, id").order("id", desc=True).limit(MAX_DATA_SIZE).execute()
         if res and res.data:
-            sorted_records = sorted(res.data, key=lambda x: int(x['id']))
-            return [
+            raw_list = [
                 {
                     'date': str(r['date']).strip(),
                     'round': int(r['round']),
                     'result': str(r['result']).strip()
                 }
-                for r in sorted_records
+                for r in res.data
             ]
+            return normalize_and_sort_records(raw_list)
         return []
     except Exception: 
         return []
@@ -151,7 +163,7 @@ def load_data():
 def sync_all_records_db(records):
     if not supabase: return
     try:
-        trimmed_records = records[-MAX_DATA_SIZE:] if records else []
+        trimmed_records = normalize_and_sort_records(records)
         fetch_ids = supabase.table("ladder_records").select("id").execute()
         if fetch_ids and fetch_ids.data:
             id_list = [r['id'] for r in fetch_ids.data]
@@ -167,15 +179,9 @@ def sync_all_records_db(records):
 def add_single_record_db(date_str, round_num, result_str):
     if supabase:
         try:
+            # 같은 날짜·회차가 이미 존재하면 먼저 삭제 후 삽입하여 중복/순서 꼬임 방지
+            supabase.table("ladder_records").delete().eq("date", str(date_str)).eq("round", int(round_num)).execute()
             supabase.table("ladder_records").insert({"date": str(date_str), "round": int(round_num), "result": str(result_str)}).execute()
-        except Exception: pass
-
-def delete_last_record_db():
-    if supabase:
-        try:
-            res = supabase.table("ladder_records").select("id").order("id", desc=True).limit(1).execute()
-            if res and res.data:
-                supabase.table("ladder_records").delete().eq("id", res.data[0]['id']).execute()
         except Exception: pass
 
 def push_backup():
@@ -231,8 +237,10 @@ def score_pure_rule_axis(stream, val1, val2):
     other_val = OPPOSITE_SINGLE_MAP[pick]
     return {pick: weight, other_val: round(100 - weight, 2)}
 
-# 🎯 2. 베이지안 사후 확률 보정 [축별 실시간 적중률 가중치 결합]
-# 오늘 적중률이 가장 낮은 하위 1개 축(함정 축) 자동 배제 후, 상위 2개 축에서 기대점수(패턴점수 × 오늘 적중률) 순으로 선택
+# 🎯 [1번 + 2번 통합 단폴 선별]
+# 1) 오늘 적중률이 가장 낮은 하위 1개 축(함정 축) 자동 배제 후 상위 2개 축 유지 (2번 베이지안)
+# 2) 선점 엔진 축 제외 후 남은 축 분할 점유 (1번 비둘기집 원리)
+# 3) 실전 기대점수(패턴 예측점수 × 오늘 해당 축 적중률)가 가장 높은 성분 정방향 선택
 def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     c_s, c_l, c_o = ITEM_MAP[combo_code]
     w_s = max(axis_acc[0], 0.01)
@@ -245,7 +253,6 @@ def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=
         (2, c_o, axis_acc[2], o_scores.get(c_o, 50) * w_o)
     ]
 
-    # 오늘 적중률이 가장 낮은 하위 1개 축(함정 축) 배제 -> 오늘 적중률 상위 2개 축만 후보 유지
     sorted_by_acc = sorted(combo_elements, key=lambda x: x[2], reverse=True)
     top_two_axes = sorted_by_acc[:2]
 
@@ -253,11 +260,10 @@ def select_hole_within_combo(combo_code, s_scores, l_scores, o_scores, axis_acc=
     if not available_elements:
         available_elements = [el for el in combo_elements if el[0] != exclude_axis_idx] or combo_elements
 
-    # 기대점수(패턴 예측점수 × 오늘 해당 축 적중률)가 가장 높은 성분 선택
     sorted_els = sorted(available_elements, key=lambda x: x[3], reverse=True)
     return sorted_els[0][1], sorted_els[0][0]
 
-# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 베이지안 기대점수 기반 정방향 단폴 선택
+# 🎯 [엔진 2] 4가지 완성형 중 최고 확률 1순위 + 1·2번 통합 정방향 단폴 선택
 def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '우삼', '우', 0
@@ -281,7 +287,7 @@ def get_engine2_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=
 
     return top_combo, single_hole, ax_idx
 
-# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 베이지안 기대점수 기반 정방향 단폴 선택
+# 🎯 [엔진 1] 4가지 완성형 중 최저 확률 4순위 + 1·2번 통합 정방향 단폴 선택
 def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=None):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3: return '좌사', '좌', 0
@@ -305,7 +311,7 @@ def get_engine1_picks(records_tuple, axis_acc=(0.5, 0.5, 0.5), exclude_axis_idx=
 
     return avoid_combo, single_hole, ax_idx
 
-# 🎯 [통합 분석 - 2번 베이지안 사후 확률 보정(함정 축 배제 + 상위 2축 기대점수)]
+# 🎯 [통합 분석 - 1번(비둘기집 2축 분할 점유) + 2번(베이지안 함정 축 배제 & 기대점수)]
 def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5, 0.5)):
     valid = [r[2] for r in records_tuple if r[2] in ALL_COMBOS]
     if len(valid) < 3:
@@ -339,7 +345,7 @@ def analyze_dual_system(records_tuple, rate1=0.0, rate2=0.0, axis_acc=(0.5, 0.5,
     if is_pass:
         bet_guide = f"⛔ [오늘 3축 승률 동률({r1_cmp:.1f}%) ➔ 통합단폴 패스] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
     else:
-        bet_guide = f"🎯 [{lead_str} | 베이지안 보정] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
+        bet_guide = f"🎯 [{lead_str} | 1·2 통합 GO] 엔진1:`[{hole1}]` / 엔진2:`[{hole2}]`"
 
     return {
         'avoid1': avoid1, 'hole1': hole1,
@@ -392,7 +398,6 @@ def calculate_stats(records_tuple, history_store, target_date=None):
         s1_hit = is_single_hole_hit(res.get('hole1'), act)
         s2_hit = is_single_hole_hit(res.get('hole2'), act)
 
-        # 출발(0), 줄(1), 홀짝(2) 3개 축 각각의 오늘 적중률 실시간 집계
         valid_past = [r[2] for r in past_sub if r[2] in ALL_COMBOS]
         if len(valid_past) >= 3:
             p_s, _ = analyze_pure_rule_axis([ITEM_MAP[r][0] for r in valid_past], '우', '좌')
@@ -471,7 +476,7 @@ if st.session_state.show_bulk:
                 if curr_rd > 288:
                     curr_rd = 1
                     curr_dt = curr_dt + timedelta(days=1)
-            st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
+            st.session_state.records = normalize_and_sort_records(st.session_state.records)
             sync_all_records_db(st.session_state.records)
             st.toast(f"총 {len(found_items)}개 일괄 등록 완료!")
             st.session_state.show_bulk = False
@@ -552,7 +557,7 @@ else:
         last_idx = len(records_tuple) - 1
         prev_res = history_picks.get(last_idx)
         prev_actual = last_rec['result']
-        st.markdown(f"**직전회차 결과 ( {last_rec['round']}회차 )**")
+        st.markdown(f"**직전회차 결과 ( {last_rec['date']} / {last_rec['round']}회차 )**")
         if prev_actual == "PASS":
             st.markdown("결과 : **수동 패스(PASS)**")
         else:
@@ -609,17 +614,17 @@ else:
     if input_val:
         push_backup()
         st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': input_val})
-        if len(st.session_state.records) > MAX_DATA_SIZE:
-            st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
-            sync_all_records_db(st.session_state.records)
-        else: add_single_record_db(curr_date, next_round, input_val)
+        st.session_state.records = normalize_and_sort_records(st.session_state.records)
+        add_single_record_db(curr_date, next_round, input_val)
         
         if st.session_state.manual_target_round is not None:
-            st.session_state.manual_target_round += 1
-            if st.session_state.manual_target_round > 288:
-                st.session_state.manual_target_round = 1
-                base_dt = st.session_state.manual_target_date or curr_date
-                st.session_state.manual_target_date = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+            next_manual_rd = int(st.session_state.manual_target_round) + 1
+            base_dt = st.session_state.manual_target_date or curr_date
+            if next_manual_rd > 288:
+                next_manual_rd = 1
+                base_dt = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+            st.session_state.manual_target_round = next_manual_rd
+            st.session_state.manual_target_date = base_dt
         st.rerun()
 
     st.markdown("---")
@@ -628,17 +633,17 @@ else:
     if st.button("패스", use_container_width=True, key="btn_pass"):
         push_backup()
         st.session_state.records.append({'date': curr_date, 'round': next_round, 'result': "PASS"})
-        if len(st.session_state.records) > MAX_DATA_SIZE:
-            st.session_state.records = st.session_state.records[-MAX_DATA_SIZE:]
-            sync_all_records_db(st.session_state.records)
-        else: add_single_record_db(curr_date, next_round, "PASS")
+        st.session_state.records = normalize_and_sort_records(st.session_state.records)
+        add_single_record_db(curr_date, next_round, "PASS")
         
         if st.session_state.manual_target_round is not None:
-            st.session_state.manual_target_round += 1
-            if st.session_state.manual_target_round > 288:
-                st.session_state.manual_target_round = 1
-                base_dt = st.session_state.manual_target_date or curr_date
-                st.session_state.manual_target_date = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+            next_manual_rd = int(st.session_state.manual_target_round) + 1
+            base_dt = st.session_state.manual_target_date or curr_date
+            if next_manual_rd > 288:
+                next_manual_rd = 1
+                base_dt = (datetime.strptime(base_dt, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+            st.session_state.manual_target_round = next_manual_rd
+            st.session_state.manual_target_date = base_dt
         st.toast(f"{next_round}회차 패스")
         st.rerun()
 
@@ -646,8 +651,7 @@ else:
         curr_target = next_round
         if curr_target > 1:
             st.session_state.manual_target_round = curr_target - 1
-            if st.session_state.manual_target_date is None:
-                st.session_state.manual_target_date = curr_date
+            st.session_state.manual_target_date = curr_date
             st.toast(f"{curr_target - 1}회차로 이동했습니다.")
             st.rerun()
 
